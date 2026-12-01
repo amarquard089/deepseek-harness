@@ -18,7 +18,6 @@ import type {} from '@deepseek-ai/dsh-client-ui-context-menu/client'
  * its relative time and its trailing status line. Export discipline:
  * packages/client/AGENTS.md.
  */
-import type {} from '@deepseek-ai/dsh-client-product-analytics/client'
 import type { Context } from '@deepseek-ai/cordis'
 import type { SyncedConfig } from '@deepseek-ai/dsh-client-config/types'
 import type { WorkspaceNavigationConfig } from '../types.ts'
