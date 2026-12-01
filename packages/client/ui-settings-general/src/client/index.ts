@@ -95,7 +95,6 @@ export function apply(ctx: ClientContext): void {
         const timestamp = Date.now()
         await ctx.configForms.developerTools.setEnabled(enabled)
         if (previous !== undefined && previous !== enabled && settings.getSnapshot().value?.enabled === enabled) {
-          ctx.get('productAnalytics')?.track('code_work_view_toggle', { is_enabled: enabled }, timestamp)
         }
       },
     }),

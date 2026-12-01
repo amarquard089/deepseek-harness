@@ -141,7 +141,6 @@ export const SERVICE_PAGE: Record<string, string> = {
   sessionStatus: 'web-client.md',
   sessionSkillCatalog: 'skills.md',
   sessions: 'session.md',
-  sessionLogDeepSeek: 'session.md',
   settings: 'settings.md',
   sessionTitle: 'session-title.md',
   skills: 'skills.md',

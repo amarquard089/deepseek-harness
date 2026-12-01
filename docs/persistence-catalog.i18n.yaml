@@ -9,8 +9,8 @@
   en: 1387c4505dde2faf
   zh: 48570fa1c13d6910
 /session-persistence-event-catalog/persistence-type-fingerprints:
-  en: 77ada057353cc30e
-  zh: 4f6f75d7e8f14ab7
+  en: 10b54e63e44519c9
+  zh: 0325540561a95f91
 /session-persistence-event-catalog/event-envelope:
   en: 7b7caed05ef68351
   zh: 07ea9ddacce164d1
@@ -194,12 +194,6 @@
 /session-persistence-event-catalog/events/session/session-title-llm-request-log-only:
   en: 59b02baa2be32ca0
   zh: 3637c99652ca89cf
-/session-persistence-event-catalog/events/session-log-deepseek:
-  en: 7b827672c80aecdd
-  zh: 7b827672c80aecdd
-/session-persistence-event-catalog/events/session-log-deepseek/session-log-deepseek-delivery-accepted-log-only:
-  en: b873dc72be584920
-  zh: 83c67e6d5a50f6b5
 /session-persistence-event-catalog/events/step:
   en: bd0dcbbc352b771a
   zh: bd0dcbbc352b771a
@@ -777,11 +771,8 @@
   en: 976a231fef2d7833
   zh: 976a231fef2d7833
 /session-persistence-event-catalog/resolved-persistence-types/session:
-  en: 9d51b9c7435951b2
-  zh: 9d51b9c7435951b2
-/session-persistence-event-catalog/resolved-persistence-types/session-log-deepseek-delivery-accepted:
-  en: 5e407647029b05dd
-  zh: 5e407647029b05dd
+  en: f595385d238bb2cc
+  zh: f595385d238bb2cc
 /session-persistence-event-catalog/resolved-persistence-types/session-reference:
   en: 327b1b006be788bb
   zh: 327b1b006be788bb
@@ -2091,11 +2082,8 @@
   en: 2a80575cafefa514
   zh: 25db53c6a3268690
 /session-persistence-event-catalog/resolved-persistence-types/role-user:
-  en: d05bb42138160fbd
-  zh: 9a17d062eefa48a3
-/session-persistence-event-catalog/resolved-persistence-types/sessionformatversion-sessionid-throughseq:
-  en: 7caf641914006315
-  zh: e013bdb26d2b0ab8
+  en: 0822a3fbf9128dee
+  zh: 3f897944f6250f0f
 /session-persistence-event-catalog/resolved-persistence-types/shadowedrange-shadowedseqs-shadowedtokencount:
   en: 7a2ab7b62244f43b
   zh: 1084e3f8876feebc
@@ -2238,11 +2226,8 @@
   en: 4d2313b10fef1ff0
   zh: 3a2cd6bf870ac7d3
 /session-persistence-event-catalog/resolved-persistence-types/type-schedule-change:
-  en: 40e813f93a0215de
-  zh: d46d0f7e04e7323b
-/session-persistence-event-catalog/resolved-persistence-types/type-session-log-deepseek-delivery-accepted:
-  en: d4dbca005a27b78b
-  zh: b5792c3f38a6ba75
+  en: cf8bc0c548af1219
+  zh: 410af0e30a61e12a
 /session-persistence-event-catalog/resolved-persistence-types/type-session-end-seed:
   en: acf7e21e4d21ebff
   zh: fb83a853634d204a

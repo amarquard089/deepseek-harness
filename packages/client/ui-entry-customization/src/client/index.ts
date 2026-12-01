@@ -40,11 +40,9 @@ export function apply(ctx: Context): void {
     region,
     hooks: { pluginNavigation },
     browsePlugins: () => {
-      ctx.get('productAnalytics')?.track('more_menu_item_click', { region, action: 'browse_plugins' })
       ctx.get('pluginNavigation')?.openList()
     },
     createPlugin: () => {
-      ctx.get('productAnalytics')?.track('more_menu_item_click', { region, action: 'create_plugin' })
       ctx.uiWorkspace.startSession(undefined, {
         agentPreset: 'cordis', prompt: t(`createPrompt.${region}`), whenDraftExists: 'append',
       })

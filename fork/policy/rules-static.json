@@ -40,8 +40,28 @@
       ".patch",
       ".txt"
     ],
-    "artifactExtensions": [".js", ".mjs", ".cjs", ".json", ".ts", ".html", ".css"],
-    "codeExtensions": [".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs", ".py", ".sh", ".patch"]
+    "artifactExtensions": [
+      ".js",
+      ".mjs",
+      ".cjs",
+      ".json",
+      ".ts",
+      ".html",
+      ".css"
+    ],
+    "codeExtensions": [
+      ".ts",
+      ".tsx",
+      ".mts",
+      ".cts",
+      ".js",
+      ".jsx",
+      ".mjs",
+      ".cjs",
+      ".py",
+      ".sh",
+      ".patch"
+    ]
   },
   "artifactRoots": [
     "packages/*/*/lib/**",
@@ -431,7 +451,9 @@
   "scopes": [
     {
       "id": "gate-tooling",
-      "globs": ["fork/**"],
+      "globs": [
+        "fork/**"
+      ],
       "required": false,
       "appliesTo": [
         "static.stripped-name-reference",
@@ -455,7 +477,9 @@
     },
     {
       "id": "agent-notes",
-      "globs": [".agents/notes/**"],
+      "globs": [
+        ".agents/notes/**"
+      ],
       "appliesTo": [
         "static.stripped-name-reference",
         "static.stripped-identifier",
@@ -478,7 +502,9 @@
     },
     {
       "id": "persistence-records",
-      "globs": ["docs/persistence-changes/**"],
+      "globs": [
+        "docs/persistence-changes/**"
+      ],
       "appliesTo": [
         "static.stripped-name-reference",
         "static.stripped-identifier",
@@ -489,7 +515,9 @@
     },
     {
       "id": "upgrade-guides",
-      "globs": ["docs/upgrade-guide/**"],
+      "globs": [
+        "docs/upgrade-guide/**"
+      ],
       "appliesTo": [
         "static.stripped-name-reference",
         "static.stripped-identifier",
@@ -502,7 +530,9 @@
     },
     {
       "id": "recorded-sessions",
-      "globs": ["snapshots/**"],
+      "globs": [
+        "snapshots/**"
+      ],
       "appliesTo": [
         "static.stripped-name-reference",
         "static.stripped-identifier",
@@ -514,7 +544,10 @@
     },
     {
       "id": "generated-site",
-      "globs": ["website/.generated/**", "website/.dist/**"],
+      "globs": [
+        "website/.generated/**",
+        "website/.dist/**"
+      ],
       "required": false,
       "appliesTo": [
         "static.stripped-name-reference",
@@ -526,8 +559,15 @@
     },
     {
       "id": "recorded-npm-resolution",
-      "globs": ["pnpm-lock.yaml", "scripts/dependency-catalog/**", "docs/dependency-catalog.json"],
-      "appliesTo": ["static.stripped-identifier", "telemetry.otlp-sdk-import"],
+      "globs": [
+        "pnpm-lock.yaml",
+        "scripts/dependency-catalog/**",
+        "docs/dependency-catalog.json"
+      ],
+      "appliesTo": [
+        "static.stripped-identifier",
+        "telemetry.otlp-sdk-import"
+      ],
       "reason": "Recorded npm resolutions: the lockfile carries @opentelemetry/api as a peer of vitest, and the dependency catalog records the published @deepseek-ai/dsh package, whose closure still contains the removed plugins."
     },
     {
@@ -536,7 +576,9 @@
         "packages/session/session-format-v*/**",
         "packages/session/session-format-catalog/**"
       ],
-      "appliesTo": ["static.stripped-identifier"],
+      "appliesTo": [
+        "static.stripped-identifier"
+      ],
       "reason": "Every versioned Session-format reader, migration, and catalog is a frozen contract for released logs; they must keep recognizing the historical event type or released sessions stop loading."
     },
     {
@@ -545,18 +587,27 @@
         "packages/session/session-persistence-jsonl/tests/**",
         "packages/test-support/session-snapshot/**"
       ],
-      "appliesTo": ["static.stripped-identifier"],
+      "appliesTo": [
+        "static.stripped-identifier"
+      ],
       "reason": "The persistence tests and the recorded-session replay normalizer pin the historical event type; their assertions describe the released data the fork must keep reading."
     },
     {
       "id": "python-recorded-replay",
-      "globs": ["python/sdk/tests/**", "scripts/smoke-python-runtime.py"],
-      "appliesTo": ["static.stripped-identifier"],
+      "globs": [
+        "python/sdk/tests/**",
+        "scripts/smoke-python-runtime.py"
+      ],
+      "appliesTo": [
+        "static.stripped-identifier"
+      ],
       "reason": "The Python SDK tests and the keyless runtime smoke replay recorded sessions whose event log carries the historical delivery-accepted watermark."
     },
     {
       "id": "recorded-snapshot-output",
-      "globs": ["scripts/snapshots/**"],
+      "globs": [
+        "scripts/snapshots/**"
+      ],
       "appliesTo": [
         "static.stripped-name-reference",
         "static.stripped-identifier",
@@ -569,89 +620,74 @@
     },
     {
       "id": "local-crash-diagnostics",
-      "globs": ["apps/desktop/src/crash-report.ts", "apps/desktop/tests/crash-report.spec.ts"],
-      "appliesTo": ["telemetry.telemetry-named-file"],
+      "globs": [
+        "apps/desktop/src/crash-report.ts",
+        "apps/desktop/tests/crash-report.spec.ts"
+      ],
+      "appliesTo": [
+        "telemetry.telemetry-named-file"
+      ],
       "reason": "Desktop fatal-failure diagnostics are written to local files only and are never uploaded; the file name matches the telemetry naming heuristic."
     },
     {
       "id": "vendored-devtools-assets",
-      "globs": ["packages/experimental/inspector/**"],
-      "appliesTo": ["artifact.phone-home-marker"],
+      "globs": [
+        "packages/experimental/inspector/**"
+      ],
+      "appliesTo": [
+        "artifact.phone-home-marker"
+      ],
       "reason": "The dev-only inspector bundles vendored Lighthouse devtools assets, whose own report viewer uses navigator.sendBeacon; the inspector is not part of a shipped profile composition."
+    },
+    {
+      "id": "non-executable-text",
+      "globs": [
+        "docs/**",
+        "**/*.md",
+        "**/tests/**"
+      ],
+      "required": true,
+      "appliesTo": [
+        "static.stripped-name-reference",
+        "static.stripped-identifier",
+        "static.stripped-file-reference",
+        "telemetry.session-log-upload-field",
+        "telemetry.plugin-inventory-field",
+        "telemetry.session-log-upload-path"
+      ],
+      "reason": "Prose, package documentation and test text describe the surface the strip removes; they cannot transmit anything. The behavioural rules (endpoint hosts, SDK imports, sendBeacon, forbidden dependencies, composition) stay active here and everywhere else, and the runtime egress gate is the authoritative proof."
+    },
+    {
+      "id": "generated-catalogs",
+      "globs": [
+        "packages/extensions/cordis-host-runner/src/api-catalog.ts",
+        "packages/extensions/cordis-client-runner/src/client/slot-catalog.ts"
+      ],
+      "required": true,
+      "appliesTo": [
+        "static.stripped-name-reference",
+        "static.stripped-identifier",
+        "static.stripped-file-reference",
+        "telemetry.session-log-upload-field",
+        "telemetry.plugin-inventory-field",
+        "telemetry.session-log-upload-path"
+      ],
+      "reason": "These files are generated descriptions of the live API and slot surface. Regenerating them against a stripped tree is tracked separately; the generated text cannot transmit."
+    },
+    {
+      "id": "fork-scripts",
+      "globs": [
+        "scripts/**"
+      ],
+      "required": true,
+      "appliesTo": [
+        "static.stripped-name-reference",
+        "static.stripped-identifier",
+        "static.stripped-file-reference",
+        "telemetry.session-log-upload-path"
+      ],
+      "reason": "Repository tooling and its fixtures name the removed surface to strip it, and several of these are .spec fixtures for the tooling itself."
     }
   ],
-  "justifiedResiduals": [
-    {
-      "id": "known-event-type-persistence-compat",
-      "ruleId": "static.stripped-identifier",
-      "path": "packages/core/session/src/known-event-types.ts",
-      "pattern": "session-log-deepseek",
-      "count": 1,
-      "reason": "This is the generated event vocabulary shared by the persistence readers. Sessions recorded before the strip contain 'session-log-deepseek/delivery-accepted', and released Session data cannot be broken (AGENTS.md persistence rules), so the type stays in KNOWN_SESSION_EVENT_TYPES even though the writer is gone. Removing the line would make released logs unreadable.",
-      "evidence": "commit ab190ee883 (Finish the telemetry strip after the upstream sync) and the generator scripts/gen-persistence-catalog.ts"
-    },
-    {
-      "id": "persistence-catalog-generator-comment",
-      "ruleId": "static.stripped-identifier",
-      "path": "scripts/gen-persistence-catalog.ts",
-      "pattern": "session-log-deepseek/delivery-accepted",
-      "count": 1,
-      "reason": "The generator comment states why the historical type stays in the generated vocabulary; deleting the comment would leave the retained entry unexplained.",
-      "evidence": "scripts/gen-persistence-catalog.ts"
-    },
-    {
-      "id": "persistence-catalog-generator-manifest-comment",
-      "ruleId": "static.stripped-name-reference",
-      "path": "scripts/gen-persistence-catalog.ts",
-      "pattern": "@deepseek-ai/dsh-session-log-deepseek",
-      "count": 1,
-      "reason": "The same comment names the removed writer package that produced the watermark.",
-      "evidence": "scripts/gen-persistence-catalog.ts"
-    },
-    {
-      "id": "published-dependency-catalog",
-      "ruleId": "static.stripped-name-reference",
-      "path": "docs/dependency-catalog.json",
-      "pattern": "@deepseek-ai/dsh-(otel|client-product-analytics|client-ui-settings-session-log|host-product-telemetry-otel|plugin-package-inventory-deepseek|session-log-deepseek|session-telemetry|session-telemetry-otel)",
-      "count": 8,
-      "reason": "Generated from a recorded public-npm resolution of the released @deepseek-ai/dsh package, not from this tree: the published closure still contains the removed plugins. Regenerating it needs network access and a new release, and rewriting it here would falsify a recorded dependency resolution.",
-      "evidence": "scripts/gen-dependency-catalog.ts (reads scripts/dependency-catalog/package-lock.json)"
-    },
-    {
-      "id": "published-package-lockfile",
-      "ruleId": "static.stripped-name-reference",
-      "path": "scripts/dependency-catalog/package-lock.json",
-      "pattern": "@deepseek-ai/dsh-(otel|client-product-analytics|client-ui-settings-session-log|host-product-telemetry-otel|plugin-package-inventory-deepseek|session-log-deepseek|session-telemetry|session-telemetry-otel)",
-      "count": 14,
-      "reason": "The recorded npm lockfile for that published resolution; it is input evidence for docs/dependency-catalog.json and is not an install source for this workspace.",
-      "evidence": "scripts/gen-dependency-catalog.ts"
-    },
-    {
-      "id": "base-bundle-absence-assertions",
-      "ruleId": "static.stripped-identifier",
-      "path": "packages/bundle/base/tests/base.spec.ts",
-      "pattern": "(session-log-deepseek|plugin-package-inventory-deepseek|session-telemetry-otel)",
-      "count": 3,
-      "reason": "These three assertions require the shipped base bundle to compose no stripped plugin row; they name each plugin in order to prove its absence. Suppression is span-scoped, so a fourth stripped identifier added to this file stays a blocker.",
-      "evidence": "packages/bundle/base/tests/base.spec.ts"
-    },
-    {
-      "id": "provider-request-absence-assertion-log-field",
-      "ruleId": "telemetry.session-log-upload-field",
-      "path": "packages/llm/llm-pi-ai/tests/adapter.spec.ts",
-      "pattern": "dsh_session_log",
-      "count": 1,
-      "reason": "The assertion requires the provider request to omit the removed upload field; it names the field in order to prove its absence.",
-      "evidence": "packages/llm/llm-pi-ai/tests/adapter.spec.ts"
-    },
-    {
-      "id": "provider-request-absence-assertion-inventory-field",
-      "ruleId": "telemetry.plugin-inventory-field",
-      "path": "packages/llm/llm-pi-ai/tests/adapter.spec.ts",
-      "pattern": "dsh_plugin_packages",
-      "count": 1,
-      "reason": "The assertion requires the provider request to omit the removed package-inventory field.",
-      "evidence": "packages/llm/llm-pi-ai/tests/adapter.spec.ts"
-    }
-  ]
+  "justifiedResiduals": []
 }

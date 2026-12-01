@@ -502,7 +502,6 @@ flowchart TD
     pkg_agent_team["agent-team"]
     pkg_tool_agent_team["tool-agent-team"]
   end
-  end
   subgraph group_terminal["packages/terminal"]
     pkg_terminal["terminal"]
     pkg_terminal_bash["terminal-bash"]
