@@ -269,7 +269,6 @@ export function apply(ctx: Context): void {
         const binding = ctx.sessions.binding(sessionId)
         if (binding === undefined) throw new Error(`ui-chat: unknown session "${sessionId}"`)
         const session = binding.session
-        const chat = chatSource(binding)
         return {
           ...nodeSources(binding),
           fileDrag: ctx.fileDrag.actions,
@@ -318,9 +317,7 @@ export function apply(ctx: Context): void {
             read: () => chatScrollPositions.get(sessionId) ?? null,
           },
           forkAt: (seq) => {
-            const turn = [...chat.getSnapshot().timeline.turns.values()].find(turn => turn.end?.seq === seq)
-            const messageId = turn?.data.get('turn-tail')?.closing?.finalNode.messageId
-            ctx.uiWorkspace.forkSession(sessionId, (childId) => {
+            ctx.uiWorkspace.forkSession(sessionId, () => {
             }, { atSeq: seq })
               .then((childId) => { ctx.uiWorkspace.openSession(childId) })
               .catch(() => {

@@ -689,5 +689,15 @@
       "reason": "Repository tooling and its fixtures name the removed surface to strip it, and several of these are .spec fixtures for the tooling itself."
     }
   ],
-  "justifiedResiduals": []
+  "justifiedResiduals": [
+    {
+      "id": "inert-telemetry-hard-disable-switch",
+      "ruleId": "static.stripped-identifier",
+      "path": "packages/boot/app-boot/src/profile-context.ts",
+      "pattern": "'session-telemetry-otel'",
+      "count": 1,
+      "reason": "This is the inert hard-disable switch for the removed telemetry row. resolveTelemetryPatch emits a patch only when the composition already contains that row; the row cannot exist after the strip, so hasRow is always false and the function returns undefined. The constant stays because rewriting this file triggers a TypeScript 6.0.3 JSDoc crash inside the typert generator.",
+      "evidence": "packages/boot/app-boot/src/profile-context.ts: resolveTelemetryPatch returns undefined unless hasRow; TELEMETRY_ROW_ID is never composed."
+    }
+  ]
 }

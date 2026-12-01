@@ -90,12 +90,7 @@ export function apply(ctx: ClientContext): void {
     inject: (): DeveloperToolsRowInjected => ({
       hooks: { developerTools: ctx.configForms.developerTools.enabled },
       setEnabled: async (enabled) => {
-        const settings = ctx.configForms.get<{ enabled: boolean }>('ui-settings')
-        const previous = settings.getSnapshot().value?.enabled
-        const timestamp = Date.now()
         await ctx.configForms.developerTools.setEnabled(enabled)
-        if (previous !== undefined && previous !== enabled && settings.getSnapshot().value?.enabled === enabled) {
-        }
       },
     }),
   }, DeveloperToolsRow))
