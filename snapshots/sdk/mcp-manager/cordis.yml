@@ -25,10 +25,6 @@
     toolName: subagent
     maxDepth: 1
 
-- id: session-log-deepseek
-  config:
-    enabled: false
-
 # Time sampling is wall-clock dependent and unrelated to the MCP tools.
 - id: time-context
   disabled: true
