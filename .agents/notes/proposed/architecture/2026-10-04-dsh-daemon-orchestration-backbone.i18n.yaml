@@ -1,0 +1,40 @@
+# Bilingual-pair consistency record for 2026-10-04-dsh-daemon-orchestration-backbone.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/proposed/architecture/2026-10-04-dsh-daemon-orchestration-backbone.md
+/agent-note-dsh-daemon-as-an-orchestration-backbone:
+  en: 443e05a2b91457dc
+  zh: 93cd4fdab83bf278
+/agent-note-dsh-daemon-as-an-orchestration-backbone/problem:
+  en: ac676061413ea1e1
+  zh: fe8e0db39203ad5b
+/agent-note-dsh-daemon-as-an-orchestration-backbone/proposal:
+  en: 29ac8e6217c47234
+  zh: b62dec28650b0bfc
+/agent-note-dsh-daemon-as-an-orchestration-backbone/proposal/ownership-split:
+  en: ce3f158baaea5fda
+  zh: f19017c6338d9798
+/agent-note-dsh-daemon-as-an-orchestration-backbone/proposal/integration-stages:
+  en: cbcdd127b84191a1
+  zh: fc919955f334655c
+/agent-note-dsh-daemon-as-an-orchestration-backbone/proposal/session-and-task-identity:
+  en: c169aa1c318a8a32
+  zh: f1f02f9120646eb7
+/agent-note-dsh-daemon-as-an-orchestration-backbone/proposal/capabilities-and-presets:
+  en: b306f9f54510f3f8
+  zh: 386f909bdc8f5ec3
+/agent-note-dsh-daemon-as-an-orchestration-backbone/proposal/human-intervention:
+  en: 3e1a588373dab54e
+  zh: 0c608ef1691440c0
+/agent-note-dsh-daemon-as-an-orchestration-backbone/proposal/browser-and-external-side-effects:
+  en: 50f7b08599018bfb
+  zh: 2b51ecfbd12edfb1
+/agent-note-dsh-daemon-as-an-orchestration-backbone/alternatives-considered:
+  en: e94a8087c628d227
+  zh: a7dc8b9a1717e398
+/agent-note-dsh-daemon-as-an-orchestration-backbone/acceptance-criteria:
+  en: 0ece282c6ed302de
+  zh: 4ba76895a8c2929e
+/agent-note-dsh-daemon-as-an-orchestration-backbone/risks:
+  en: e6821e8b2494e821
+  zh: 4914422b1766ec84

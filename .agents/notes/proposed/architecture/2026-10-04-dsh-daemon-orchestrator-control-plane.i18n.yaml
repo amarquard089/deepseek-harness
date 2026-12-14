@@ -1,0 +1,37 @@
+# Bilingual-pair consistency record for 2026-10-04-dsh-daemon-orchestrator-control-plane.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/proposed/architecture/2026-10-04-dsh-daemon-orchestrator-control-plane.md
+/agent-note-dsh-daemon-orchestrator-control-plane:
+  en: 3ca8dd6c4106be82
+  zh: eec1d637b8e43f21
+/agent-note-dsh-daemon-orchestrator-control-plane/problem:
+  en: 8b72d56aa12b0174
+  zh: e3752c265f98575a
+/agent-note-dsh-daemon-orchestrator-control-plane/proposal:
+  en: 5565c79b8418a97d
+  zh: b966e1ed97484940
+/agent-note-dsh-daemon-orchestrator-control-plane/proposal/control-plane-topology:
+  en: 37b0cac82e0894f5
+  zh: 4b9108fc93762ac4
+/agent-note-dsh-daemon-orchestrator-control-plane/proposal/orchestrator-management-surface:
+  en: d84a7beda6a4517a
+  zh: fedb8cb671af8296
+/agent-note-dsh-daemon-orchestrator-control-plane/proposal/events-and-context:
+  en: b57a2ee703c8f8da
+  zh: 0b968defb2b2e513
+/agent-note-dsh-daemon-orchestrator-control-plane/proposal/laptop-control:
+  en: 1cce6aa61a99a6e5
+  zh: b029964d7d710412
+/agent-note-dsh-daemon-orchestrator-control-plane/proposal/failure-and-availability:
+  en: 4e05aed9f2e56180
+  zh: 4b214b00295956b7
+/agent-note-dsh-daemon-orchestrator-control-plane/alternatives-considered:
+  en: 11a70b871352b5a0
+  zh: 12f86040e5d2f769
+/agent-note-dsh-daemon-orchestrator-control-plane/acceptance-criteria:
+  en: 56e6892c0aab475d
+  zh: a35e67472926d8ce
+/agent-note-dsh-daemon-orchestrator-control-plane/risks:
+  en: e57082ca67352c17
+  zh: edb7ca6b8f85c13c

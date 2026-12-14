@@ -1,0 +1,46 @@
+# Bilingual-pair consistency record for 2026-10-04-interview-application-domain-around-dsh.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/proposed/architecture/2026-10-04-interview-application-domain-around-dsh.md
+/agent-note-interview-application-domain-around-dsh:
+  en: a12286ed410c367d
+  zh: e8e2132b56ca8325
+/agent-note-interview-application-domain-around-dsh/problem:
+  en: e9cd0fa017d00c16
+  zh: d9789c505a3bc003
+/agent-note-interview-application-domain-around-dsh/proposal:
+  en: e9d86bc9fec5352e
+  zh: bb138fdefb4086b6
+/agent-note-interview-application-domain-around-dsh/proposal/frontend-and-monorepo:
+  en: f139ecf55afd39e7
+  zh: ecec8d75de7ad567
+/agent-note-interview-application-domain-around-dsh/proposal/local-persistence:
+  en: a42c5b80a9491298
+  zh: dab7c678445de5c8
+/agent-note-interview-application-domain-around-dsh/proposal/application-lifecycle:
+  en: 832c9bbf2787c33c
+  zh: 59341e2add1a74d1
+/agent-note-interview-application-domain-around-dsh/proposal/one-dsh-session-per-application:
+  en: 64b1c2d93bab258a
+  zh: b1af8e59917f9eaf
+/agent-note-interview-application-domain-around-dsh/proposal/artifacts-and-communication:
+  en: 20cffa5eb21c10e4
+  zh: c73c48ef87524db7
+/agent-note-interview-application-domain-around-dsh/proposal/human-in-the-loop-states:
+  en: 2ee0a07cd36706ae
+  zh: 7681fafc8add63a2
+/agent-note-interview-application-domain-around-dsh/proposal/browser-execution:
+  en: 92587ca33a224f35
+  zh: 23e71e748aa06bc4
+/agent-note-interview-application-domain-around-dsh/proposal/heartbeat-and-recovery:
+  en: ef753da2840478d1
+  zh: a0197392094a65bc
+/agent-note-interview-application-domain-around-dsh/alternatives-considered:
+  en: 9de696b30064a012
+  zh: 00e798b8bc769619
+/agent-note-interview-application-domain-around-dsh/acceptance-criteria:
+  en: 6463b4031aea6fa4
+  zh: a5ee256eba602e84
+/agent-note-interview-application-domain-around-dsh/risks:
+  en: aeb65f4c36ae0bd3
+  zh: ce035daed92f1173
