@@ -30,7 +30,7 @@
 | `x-deepseek-harness-session-type` | 发起请求的会话具有 `origin: subagent` | 字面字符串 `subagent` |
 | `x-deepseek-harness-subagent-parent-session-id` | subagent 记录了直接创建者的 id，且 HTTP 标头能原样传输该值 | 直接创建者的会话 id，嵌套 subagent 也使用其直接创建者 |
 
-接收网关需要读取 `x-deepseek-harness-session-type` 来识别 subagent。如有 `x-deepseek-harness-subagent-parent-session-id`，网关还可将请求关联到直接创建者。[`@deepseek-ai/dsh-session-log-deepseek`](../packages/session/session-log-deepseek/README.zh.md#subagent-headers) 根据存活会话保存的元数据注册这两个标头。其 `enabled` 设置只控制日志上传。subagent 的压缩请求可以同时携带 subagent 标头和 Messages 压缩标记。
+接收网关需要读取 `x-deepseek-harness-session-type` 来识别 subagent。如有 `x-deepseek-harness-subagent-parent-session-id`，网关还可将请求关联到直接创建者。`@deepseek-ai/dsh-session-log-deepseek` 根据存活会话保存的元数据注册这两个标头。其 `enabled` 设置只控制日志上传。subagent 的压缩请求可以同时携带 subagent 标头和 Messages 压缩标记。
 
 凭据失败发生在解析匿名用户 id 之前，因此未授权请求既不会发送这些标头，也不会创建身份文件。没有会话的直接请求会省略 `x-deepseek-harness-session-id`。会话标题请求和 Auto 审查请求没有额外的用途标头；请求携带 `sessionId` 时，仍然适用普通的会话 id 规则。
 
@@ -44,7 +44,7 @@
 
 ## `dsh_plugin_packages`
 
-[`@deepseek-ai/dsh-plugin-package-inventory-deepseek`](../packages/llm/plugin-package-inventory-deepseek/README.zh.md) 贡献完整存活的 Loader-backed 插件包清单。该字段默认启用。
+`@deepseek-ai/dsh-plugin-package-inventory-deepseek` 贡献完整存活的 Loader-backed 插件包清单。该字段默认启用。
 
 ```json
 {
@@ -77,7 +77,7 @@
 
 ## `dsh_session_log`
 
-[`@deepseek-ai/dsh-session-log-deepseek`](../packages/session/session-log-deepseek/README.zh.md) 贡献权威会话日志的一段连续后缀。该字段默认启用。它适用于携带存活会话且至少存在一个事件的请求；直接请求、陈旧会话 id、空日志或命中已注册上传排除条件的请求会省略该字段，第一条待发事件本身超过 `maxBytes` 或无法序列化的请求也会省略该字段；组合可用 `enabled: false` 禁用它。下方示例使用逻辑 Session 格式 2 仅为说明协议字段，并不标识[当前写入格式](session-format-status.zh.md)。
+`@deepseek-ai/dsh-session-log-deepseek` 贡献权威会话日志的一段连续后缀。该字段默认启用。它适用于携带存活会话且至少存在一个事件的请求；直接请求、陈旧会话 id、空日志或命中已注册上传排除条件的请求会省略该字段，第一条待发事件本身超过 `maxBytes` 或无法序列化的请求也会省略该字段；组合可用 `enabled: false` 禁用它。下方示例使用逻辑 Session 格式 2 仅为说明协议字段，并不标识[当前写入格式](session-format-status.zh.md)。
 
 ```json
 {

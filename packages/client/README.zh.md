@@ -31,7 +31,7 @@ kind: "package-group"
 | [`config/`](config/README.zh.md) | 浏览器插件读取实时同步的宿主配置所用类型 | `ctx.config` |
 | [`connection/`](connection/README.zh.md) | 维护浏览器与宿主之间的 RPC 通信与事件投递 | `ctx.connection` |
 | [`remote-connection/`](remote-connection/README.zh.md) | 二维码登录、私密登录链接和 owner 审批的浏览器配对 | `ctx.remoteConnection` |
-| [`product-analytics/`](product-analytics/README.zh.md) | 桌面端产品事件采集与带认证的宿主上报 | `ctx.productAnalytics` |
+| `product-analytics/` | 桌面端产品事件采集与带认证的宿主上报 | `ctx.productAnalytics` |
 | [`script-realm/`](script-realm/README.zh.md) | 具名脚本环境提供方注册表，用于创建由调用方持有的 Realm 实例 | `ctx.scriptRealms` |
 | [`script-realm-iframe/`](script-realm-iframe/README.zh.md) | 可选同源 iframe 脚本环境提供方 | 注册到 `ctx.scriptRealms` |
 | [`file-upload/`](file-upload/README.zh.md) | 在页面线程之外发送原始 Blob 与字节流请求体 | `ctx.fileUpload` |
@@ -91,7 +91,7 @@ kind: "package-group"
 | [`ui-settings-models/`](ui-settings-models/README.zh.md) | 提供模型提供方配置与 DeepSeek 引导 | — |
 | [`ui-settings-shell/`](ui-settings-shell/README.zh.md) | 在插件页提供终端设置页 | — |
 | [`ui-settings-agent-loop/`](ui-settings-agent-loop/README.zh.md) | 在插件页提供 Agent 循环设置页 | — |
-| [`ui-settings-session-log/`](ui-settings-session-log/README.zh.md) | 在通用设置中控制随 API 上传会话日志 | — |
+| `ui-settings-session-log/` | 在通用设置中控制随 API 上传会话日志 | — |
 | [`ui-settings-subagent/`](ui-settings-subagent/README.zh.md) | 在插件页提供子智能体设置页 | — |
 | [`ui-settings-web-search/`](ui-settings-web-search/README.zh.md) | 在插件页提供网页搜索与获取设置页 | — |
 | [`ui-plugin-manager/`](ui-plugin-manager/README.zh.md) | 贡献侧栏的“插件”面板：安装、启用、停用、重试与组合已安装的包 | — |

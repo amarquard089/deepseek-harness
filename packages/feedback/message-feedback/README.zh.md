@@ -92,7 +92,7 @@ kind: "package-reference"
 - **删除保留历史：**delete 移除当前反馈，不会从仅追加日志中清除更早的评分或备注；它不是隐私擦除操作。
 - **活跃 Session 解析：**`put`、`delete` 与 `list` 自行解析 wire 上的 id：已挂载的 Session 直接返回，其余 id 交给 `ctx.sessionController`，组合可以省略这个可选服务，此时只能访问已挂载的 Session。Agent 已结束的子会话无法解析，因而不可评分。被恢复的 Session 会常驻直到 Host 退出。`session/flush` 监听器若正常返回却未实际持久化 Session，服务不会察觉。
 - **受信任调用方：**请求不包含经过认证的 actor 或审计身份。部署方必须保护 Host 网关。
-- **遥测导出：**对于所有用户和提供方，包括 `deepseek-official`，随附 OTel 后端在 `FEEDBACK_ONLY` 模式下仅在追加到活跃 Session 的新的自身显式文本反馈、评分、备注或分类编辑、撤回后释放完整权威日志前缀。前缀包含上下文和原样备注；后续记录等待下一次反馈，已存储的反馈绝不授权捕获，`DISABLED` 阻止捕获。部署方负责脱敏；见 [OTel 导出策略](../../session/session-telemetry-otel/README.zh.md)。
+- **遥测导出：**对于所有用户和提供方，包括 `deepseek-official`，随附 OTel 后端在 `FEEDBACK_ONLY` 模式下仅在追加到活跃 Session 的新的自身显式文本反馈、评分、备注或分类编辑、撤回后释放完整权威日志前缀。前缀包含上下文和原样备注；后续记录等待下一次反馈，已存储的反馈绝不授权捕获，`DISABLED` 阻止捕获。部署方负责脱敏；见 OTel 导出策略。
 - **投影成本：**生效条目与可评分 assistant 消息 id 是服务启动时注册的 `messageFeedback` Session 投影的 host-only 状态。注册表对每个已提交事件只折叠一次；`put` 以该状态校验目标，`put`、`delete` 与 `list` 从中读取既有条目，服务内不扫描日志。该投影不进入客户端快照或 Session summary，也没有缓存或冷读路径。
 - **保留量：**`maxNoteBytes` 只限制单条备注，不限制日志总大小或变更次数。
 

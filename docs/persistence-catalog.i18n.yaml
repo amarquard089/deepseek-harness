@@ -198,8 +198,8 @@
   en: 7b827672c80aecdd
   zh: 7b827672c80aecdd
 /session-persistence-event-catalog/events/session-log-deepseek/session-log-deepseek-delivery-accepted-log-only:
-  en: 6514a7b0b67b16fd
-  zh: a97bdcdf587ed366
+  en: 63c25f8e788fbaaf
+  zh: 721b7cd0bcbc1c70
 /session-persistence-event-catalog/events/step:
   en: bd0dcbbc352b771a
   zh: bd0dcbbc352b771a
@@ -2133,8 +2133,8 @@
   en: 6c9429b1e68fcd32
   zh: fec72e543981e0d3
 /session-persistence-event-catalog/resolved-persistence-types/sessionformatversion-sessionid-throughseq:
-  en: d4072af3d64b92b9
-  zh: 92bd851e6caf0cd3
+  en: 23c429d0bec504a9
+  zh: 30076420e7a9d46a
 /session-persistence-event-catalog/resolved-persistence-types/shadowedrange-shadowedseqs-shadowedtokencount:
   en: 9e3fac1cc268d63e
   zh: bc5a839acd6d85eb
