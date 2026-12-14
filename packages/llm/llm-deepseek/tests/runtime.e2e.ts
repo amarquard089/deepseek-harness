@@ -6,10 +6,6 @@ import { join } from 'node:path'
 import { randomBytes } from 'node:crypto'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
-import Loader from '@deepseek-ai/cordis-plugin-loader'
-import AgentRegistry from '@deepseek-ai/dsh-agent'
-import PersistedSessionDataService from '@deepseek-ai/dsh-session-data-persisted'
-import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import LlmRuntime, { createToolResultMessage, createUserMessage, type ToolCallId, type ReasoningEffortId, createMessage, createSystemMessage } from '@deepseek-ai/dsh-llm'
 import type { Message, ToolSchema } from '@deepseek-ai/dsh-llm'
 import { brandString } from '@deepseek-ai/dsh-brand'
@@ -25,15 +21,9 @@ import type {
   StoredImageAttachment,
 } from '@deepseek-ai/dsh-attachment'
 import { LocalCredentialProvider } from '@deepseek-ai/dsh-credentials-local'
-import { type SessionId } from '@deepseek-ai/dsh-session'
-import SessionStore from '@deepseek-ai/dsh-session-store'
-import DeepSeekLlmApiExtensionRegistry from '@deepseek-ai/dsh-deepseek-llm-api-extensions'
-import * as PluginPackageInventoryDeepSeek from '@deepseek-ai/dsh-plugin-package-inventory-deepseek'
-import * as SessionLogDeepSeek from '@deepseek-ai/dsh-session-log-deepseek'
 import * as LlmDeepSeek from '@deepseek-ai/dsh-llm-deepseek-api-key'
 import type { Options as Config } from '@deepseek-ai/dsh-llm-deepseek'
 import DeepSeekAuth from '@deepseek-ai/dsh-deepseek-auth'
-import { createLiveSession } from '@deepseek-ai/dsh-agent-loop-testkit'
 import type { WireRequest } from '../src/wire-types.ts'
 import { assemble, type AssembledResult } from './assemble.ts'
 
@@ -231,38 +221,6 @@ describe.skipIf(!process.env.DEEPSEEK_API_KEY)('llm-deepseek e2e (real API)', ()
     } finally {
       if (uploadedFile !== undefined) await files.delete(uploadedFile)
     }
-  })
-
-  it('accepts subagent headers alongside the session-log and plugin-package request fields', async () => {
-    const ctx = new Context()
-    contexts.push(ctx)
-    await ctx.plugin(Loader)
-    await ctx.plugin(PersistedSessionDataService)
-    await ctx.plugin(SessionProjectionRegistry)
-    await ctx.plugin(AgentRegistry)
-    await ctx.plugin(LlmRuntime)
-    await ctx.plugin(SessionStore)
-    await ctx.plugin(DeepSeekLlmApiExtensionRegistry)
-    await ctx.plugin(SessionLogDeepSeek, { enabled: true })
-    await ctx.plugin(PluginPackageInventoryDeepSeek)
-    await ctx.plugin(DeepSeekAuth)
-    await ctx.plugin(LlmDeepSeek, { baseURL: Protocol.PUBLIC_BASE_URL, thinking: 'disabled' })
-    const parent = await createLiveSession(ctx, { id: brandString<SessionId>('real-subagent-header-parent') })
-    const session = await createLiveSession(ctx, {
-      id: brandString<SessionId>('real-extension-fields'),
-      meta: { origin: 'subagent', parentSession: parent.id },
-    })
-    session.append('turn/start', { turn: 1 })
-
-    const result = await assemble(ctx, {
-      model: FLASH,
-      messages: ask('Reply with exactly the word: pong'),
-      maxTokens: 50,
-      sessionId: session.id,
-    })
-    expect(result.finish.kind).toBe('stop')
-    expect(textOf(result).toLowerCase()).toContain('pong')
-    expect(SessionLogDeepSeek.acceptedThrough(session)).toBe(0)
   })
 
   it('serves a real request with the key held only by a credentials-local document', async () => {

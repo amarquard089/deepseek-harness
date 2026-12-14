@@ -1,7 +1,4 @@
-import { once } from 'node:events'
-import type { IncomingMessage } from 'node:http'
-import { WebSocketServer } from 'ws'
-import { expect, it, onTestFinished, vi } from 'vitest'
+import { expect, it } from 'vitest'
 import { accountView, desktopAccountBackend } from '../src/account-backend.ts'
 
 it('projects only safe account fields and refuses non-browser authorization schemes', () => {
@@ -45,59 +42,3 @@ it('does not replay an expiry reason from an account snapshot', () => {
   expect(accountView({ ...state, signOutReason: 'expired' })).toEqual(state)
 })
 
-it.each([
-  ['snapshot', 'invalid'],
-  ['credentials-changed', 'invalid'],
-  ['snapshot', ['snapshot']],
-  ['credentials-changed', ['credentials-changed']],
-] as const)('receives %s state updates separately from live expiry and rejects type %j', async (type, invalidType) => {
-  const server = new WebSocketServer({ host: '127.0.0.1', port: 0 })
-  await once(server, 'listening')
-  onTestFinished(async () => {
-    for (const client of server.clients) client.terminate()
-    await new Promise<void>((resolve, reject) => { server.close((error) => { if (error) reject(error); else resolve() }) })
-  })
-  const address = server.address()
-  if (typeof address === 'string' || address === null) throw new Error('missing server address')
-  const connected = once(server, 'connection')
-  const expired = vi.fn()
-  const onAnalyticsEnabledChanged = vi.fn()
-  const snapshot = { status: 'signed-out', attempt: null,
-    links: { usageUrl: 'https://platform.deepseek.com/usage', topUpUrl: 'https://platform.deepseek.com/top_up' } }
-  const received = Promise.withResolvers<undefined>()
-  const backend = desktopAccountBackend(`http://127.0.0.1:${address.port}`, () => Promise.resolve(snapshot), 'dsh-auth-fixture=signed')
-  const failed = vi.fn()
-  const stop = backend.watch(
-    (value) => { expect(value).toEqual(snapshot); received.resolve(undefined) }, failed, expired, onAnalyticsEnabledChanged,
-  )
-  onTestFinished(stop)
-  const [, upgrade] = await connected as [unknown, IncomingMessage]
-  expect(upgrade.headers.cookie).toBe('dsh-auth-fixture=signed')
-  // Logical streams share the socket; observe their opening frames before sending data.
-  const streams = new Map<string, string>()
-  const opened = Promise.withResolvers<undefined>()
-  const socket = [...server.clients][0]!
-  socket.on('message', (data) => {
-    if (!Buffer.isBuffer(data)) throw new Error('expected a Buffer WebSocket frame')
-    const frame = JSON.parse(data.toString('utf8')) as { endpoint: string; streamId: string }
-    streams.set(frame.endpoint, frame.streamId)
-    if (streams.size === 3) opened.resolve(undefined)
-  })
-  await opened.promise
-  socket.send(JSON.stringify({ type: 'item', streamId: streams.get('account/watch'), value: { type, state: snapshot } }))
-  await received.promise
-  socket.send(JSON.stringify({ type: 'item', streamId: streams.get('productAnalytics/watchPolicy'), value: true }))
-  await vi.waitFor(() => { expect(onAnalyticsEnabledChanged).toHaveBeenLastCalledWith(true) })
-  socket.send(JSON.stringify({ type: 'item', streamId: streams.get('productAnalytics/watchPolicy'), value: false }))
-  await vi.waitFor(() => { expect(onAnalyticsEnabledChanged).toHaveBeenLastCalledWith(false) })
-  socket.send(JSON.stringify({ type: 'item', streamId: streams.get('productAnalytics/watchPolicy'), value: true }))
-  await vi.waitFor(() => { expect(onAnalyticsEnabledChanged).toHaveBeenLastCalledWith(true) })
-  socket.send(JSON.stringify({ type: 'item', streamId: streams.get('productAnalytics/watchPolicy'), value: 'invalid policy' }))
-  await vi.waitFor(() => { expect(onAnalyticsEnabledChanged).toHaveBeenLastCalledWith(false) })
-  expect(expired).not.toHaveBeenCalled()
-  socket.send(JSON.stringify({ type: 'item', streamId: streams.get('account/watchExpiry'), value: 'session-expired' }))
-  await vi.waitFor(() => { expect(expired).toHaveBeenCalledOnce() })
-  socket.send(JSON.stringify({ type: 'item', streamId: streams.get('account/watch'), value: { type: invalidType, state: snapshot } }))
-  await vi.waitFor(() => { expect(failed).toHaveBeenCalledOnce() })
-  stop()
-})

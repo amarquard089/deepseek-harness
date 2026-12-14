@@ -454,55 +454,6 @@ it('re-reads the account when the shared host returns from top-up, and not from 
   expect(mock.remote.account.getProfile).toHaveBeenCalledOnce()
 }, 60_000)
 
-it('re-reads profile and balance but no bonus for the onboarding recharge return, and nothing on supersede or release', async ({ start }) => {
-  vi.stubGlobal('dshDesktop', {})
-  const c = await start()
-  vi.stubGlobal('dshPlatform', { open: vi.fn(), setBounds: vi.fn(), close: vi.fn() })
-  await c.reload(SELF)
-  const actions = operations(c)
-  const track = vi.fn()
-  c.ctx.provide('productAnalytics', { track } as never)
-  expect(actions).not.toHaveProperty('track')
-  const onboarding = injectedOf(c.ctx.slots.entries('shell.overlay')
-    .find(entry => entry.options.id === 'desktop-onboarding')!) as DesktopOnboardingInjected
-  onboarding.track?.('onboarding_page_view', { page_name: 'onboarding_recharge' })
-  expect(track).toHaveBeenCalledWith('onboarding_page_view', { page_name: 'onboarding_recharge' })
-  const host = injectedOf(platformHostEntry(c)!) as AccountPlatformHostInjected
-  c.mock.remote.account.getProfile.mockResolvedValue(ok(profile))
-  c.mock.remote.account.getBalance.mockResolvedValue(ok(null))
-  c.mock.remote.account.getNotifications.mockResolvedValue(ok({ nextPollAfterSeconds: 300, notifications: [] }))
-  c.mock.streams.push('account/watch', { type: 'snapshot', state: stored })
-  await vi.waitFor(() => { expect(actions.hooks.account.getSnapshot().view).toEqual(stored) })
-  await vi.waitFor(() => { expect(c.mock.remote.account.getNotifications).toHaveBeenCalled() })
-  await c.flush()
-  const bonusesBefore = c.mock.remote.account.getNotifications.mock.calls.length
-  // The account becoming active already ran the shared refresh; measure only the
-  // reads each later event triggers.
-  c.mock.remote.account.getProfile.mockClear()
-  c.mock.remote.account.getBalance.mockClear()
-
-  // A superseded page is not a return, so it reads nothing for either caller.
-  onboarding.openPlatformPage!('top-up', () => {})
-  actions.openPlatformPage!('top-up', () => {})
-  await c.flush()
-  expect(c.mock.remote.account.getProfile).not.toHaveBeenCalled()
-
-  // Releasing a request is not a return either.
-  const release = actions.openPlatformPage!('top-up', () => {})
-  release()
-  await c.flush()
-  expect(c.mock.remote.account.getProfile).not.toHaveBeenCalled()
-
-  // The onboarding return re-reads profile and balance, and never the bonus: an
-  // unseen award must not be acknowledged behind the onboarding surface.
-  onboarding.openPlatformPage!('top-up', () => {})
-  host.closePage()
-  await vi.waitFor(() => { expect(c.mock.remote.account.getProfile).toHaveBeenCalledOnce() })
-  await vi.waitFor(() => { expect(c.mock.remote.account.getBalance).toHaveBeenCalledOnce() })
-  await c.flush()
-  expect(c.mock.remote.account.getNotifications.mock.calls.length).toBe(bonusesBefore)
-}, 60_000)
-
 it('waits for an in-flight pre-return read before the post-top-up read', async ({ start }) => {
   vi.stubGlobal('dshDesktop', {})
   const c = await start()

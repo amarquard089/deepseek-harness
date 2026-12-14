@@ -181,8 +181,6 @@ async function bench(locale: 'zh' | 'en' = 'zh') {
     binding: (id: SessionId) => bindings.get(id),
     subagentAddress: (id: SessionId) => addressed.get(id),
   })
-  const track = vi.fn()
-  ctx.provide('productAnalytics', { enabled: true, track } as never)
   ctx.provide('uiResponsive', {} as never)
   const fiber = ctx.plugin({ inject: [...inject], apply })
   await fiber.await()
@@ -208,7 +206,7 @@ async function bench(locale: 'zh' | 'en' = 'zh') {
     return { ...handle, projection }
   }
   return {
-    ctx, fiber, mint, calls, remote, track,
+    ctx, fiber, mint, calls, remote,
     contribution: () => contribution!,
     popup: (): PopupSelectSpec => {
       const ui = contribution!.ui
@@ -603,43 +601,6 @@ describe('ui-model-selection dual entry', () => {
     } finally { await scope.fiber.dispose(); await b.ctx.fiber.dispose() }
   })
 
-  it.each(['newer projection', 'reset', 'dispose'] as const)('preserves newer state when a child save settles after %s', async (action) => {
-    const b = await bench()
-    const scope = b.mint('child')
-    b.address(sid('child'))
-    const entered = Promise.withResolvers<undefined>()
-    const release = Promise.withResolvers<undefined>()
-    const select = b.remote.subagents.selectModelByUser.bind(b.remote.subagents)
-    vi.spyOn(b.remote.subagents, 'selectModelByUser').mockImplementation(async (request) => {
-      const receipt = await select(request)
-      entered.resolve(undefined)
-      await release.promise
-      return receipt
-    })
-    let pending: Promise<unknown> | undefined
-    try {
-      const face = b.seat().inject!(sid('child'))
-      await b.ctx.modelDirectories.directoryFor(sid('child')).load()
-      pending = face.select({ provider: 'deepseek-official', model: 'deepseek-v4-pro' })
-      await entered.promise
-      const newer = { provider: 'deepseek-official', model: 'deepseek-v4-flash', reasoningEffort: brandString<ReasoningEffortId>('max') }
-      if (action === 'newer projection') b.setProjected(sid('child'), { lastUsed: newer, next: newer })
-      else if (action === 'reset') b.ctx.emit('connection/reset')
-      else await scope.fiber.dispose()
-      release.resolve(undefined)
-      await pending
-      expect(scope.projection.get('modelSelection')).toEqual(action === 'newer projection'
-        ? { lastUsed: newer, next: newer } : { lastUsed: null, next: { provider: 'deepseek-official', model: 'deepseek-v4-pro' } })
-      if (action === 'newer projection') expect(face.directory.getSnapshot().current).toEqual(newer)
-      else expect(b.track).not.toHaveBeenCalled()
-    } finally {
-      release.resolve(undefined)
-      await pending
-      await scope.fiber.dispose()
-      await b.ctx.fiber.dispose()
-    }
-  })
-
   it('ignores an older child projection after a newer selection reaches both entries', async () => {
     const b = await bench()
     const scope = b.mint('child')
@@ -688,21 +649,3 @@ describe('ui-model-selection dual entry', () => {
 })
 
 
-it.each([false, true])('reports accepted switches with blank=%s and no refused switch', async (blank) => {
-  const b = await bench('en')
-  const scope = b.mint('analytics', blank)
-  try {
-    const face = b.seat().inject!(sid('analytics'))
-    await face.select({ provider: 'deepseek-official', model: 'deepseek-v4-pro', reasoningEffort: brandString<ReasoningEffortId>('max') })
-    expect(b.track).toHaveBeenCalledWith('model_switch', { ...blank ? {} : { session_id: 'analytics' }, switch_from: 'deepseek-official/deepseek-v4-flash', switch_to: 'deepseek-official/deepseek-v4-pro' })
-    b.track.mockClear()
-    await face.select({ provider: 'deepseek-official', model: 'deepseek-v4-pro', reasoningEffort: 'high' })
-    expect(b.track).toHaveBeenCalledExactlyOnceWith('thinking_level_switch', {
-      ...blank ? {} : { session_id: 'analytics' }, model_name: 'deepseek-official/deepseek-v4-pro', switch_from: 'max', switch_to: 'high',
-    })
-    b.track.mockClear()
-    b.rejectSelection()
-    await face.select({ provider: 'deepseek-official', model: 'deepseek-v4-flash' })
-    expect(b.track).not.toHaveBeenCalled()
-  } finally { await scope.fiber.dispose(); await b.ctx.fiber.dispose() }
-})

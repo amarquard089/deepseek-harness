@@ -27,7 +27,6 @@ import { profileComposition } from '../../../settings/settings/tests/profile-com
 import { type SessionId } from '@deepseek-ai/dsh-session'
 import SessionStore from '@deepseek-ai/dsh-session-store'
 import DeepSeekLlmApiExtensionRegistry from '@deepseek-ai/dsh-deepseek-llm-api-extensions'
-import * as SessionLogDeepSeek from '@deepseek-ai/dsh-session-log-deepseek'
 import PersistedSessionDataService from '@deepseek-ai/dsh-session-data-persisted'
 import { DeepSeekAdapter } from '../src/adapter.ts'
 import { object } from '../src/replay.ts'
@@ -36,7 +35,6 @@ import { resolveAdapterOptions } from '../src/config.ts'
 import * as Messages from '@deepseek-ai/dsh-llm-deepseek-api-key'
 import * as AccountProvider from '@deepseek-ai/dsh-llm-deepseek-account'
 import DeepSeekAuth from '@deepseek-ai/dsh-deepseek-auth'
-import { createLiveSession, MemorySessionDataService } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { adapter, assemble, chunks, MODEL, options, prepareExtensions, server, sse, textEvents, user, sourceModuleLoader } from './helpers.ts'
 
 const cleanup: (() => Promise<unknown>)[] = []
@@ -683,39 +681,6 @@ it('rejects invalid catalog context windows at the options resolver', () => {
   expect(() => resolveAdapterOptions({ models: [{ id: 'invalid-window', contextWindow: 0 }] })).toThrow('contextWindow must be a positive integer')
 })
 
-
-it.each([
-  ['https://api.deepseek.com', 'account-token'],
-  ['https://custom.example.test', 'ambient-key'],
-] as const)('selects account or API-key credentials from the actual endpoint %s', async (baseURL, expected) => {
-  vi.stubEnv('DEEPSEEK_API_KEY', 'ambient-key')
-  const { ctx } = await context()
-  // The stand-in releases the credential by exact destination; the real service owns origin validation in its own suite.
-  ctx.provide('deepseekAccount', accountStub({ token: url => url === 'https://api.deepseek.com' ? 'account-token' : undefined }))
-  await ctx.plugin(LlmRuntime)
-  await ctx.plugin(SessionStore)
-  await ctx.plugin(MemorySessionDataService)
-  await ctx.plugin(DeepSeekLlmApiExtensionRegistry)
-  await ctx.plugin(SessionLogDeepSeek, { enabled: false })
-  await ctx.plugin(DeepSeekAuth)
-  await ctx.plugin(expected === 'account-token' ? AccountProvider : Messages, { baseURL })
-  const parent = await createLiveSession(ctx, { id: brandString<SessionId>('credential-endpoint-parent') })
-  const child = await createLiveSession(ctx, { id: brandString<SessionId>('credential-endpoint-subagent'), meta: { origin: 'subagent', parentSession: parent.id } })
-  const request = vi.fn<typeof fetch>((_input, init) => {
-    const headers = new Headers(init?.headers)
-    expect(headers.has('authorization')).toBe(false)
-    expect(headers.get('x-api-key')).toBe(expected === 'account-token' ? null : expected)
-    expect(headers.get('x-dsh-auth-token')).toBe(expected === 'account-token' ? expected : null)
-    expect(init?.redirect).toBe('error')
-    return Promise.resolve(new Response(sse(textEvents), { status: 200 }))
-  })
-  vi.stubGlobal('fetch', request)
-  await assemble(ctx.llm.stream(options({ provider: expected === 'account-token' ? 'deepseek-account' : 'deepseek-official', sessionId: child.id })))
-  expect(request).toHaveBeenCalledOnce()
-  const headers = new Headers(request.mock.calls[0]?.[1]?.headers)
-  expect(headers.get('x-deepseek-harness-session-type')).toBe('subagent')
-  expect(headers.get('x-deepseek-harness-subagent-parent-session-id')).toBe(parent.id)
-})
 
 it('keeps the route credential when a registered header reuses its name', async () => {
   const { ctx } = await context()

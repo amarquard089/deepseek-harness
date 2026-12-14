@@ -28,7 +28,7 @@ async function drain(adapter: PiAiAdapter): Promise<StreamChunk[]> {
   for await (const chunk of adapter.stream({
     provider: 'dead-gateway',
     model: 'dead-model',
-    messages: [{ role: 'user', content: [{ type: 'text', text: 'hello' }], source: { kind: 'user' }, id: 'm1' }],
+    messages: [{ role: 'user', content: [{ type: 'text', text: 'hello' }], source: { kind: 'user' }, id: 'm1' as never }],
   })) chunks.push(chunk)
   return chunks
 }
