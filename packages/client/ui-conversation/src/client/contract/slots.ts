@@ -281,7 +281,11 @@ declare module '@deepseek-ai/dsh-client-ui-slots/client' {
     }
     /** Rows of the View tab row's More menu; the header shows More only while this list has registrations. */
     'conversation.session.header.views.actions': { kind: 'list'; scope: 'root'; owner: ConversationViewActionsOwnerProps }
-    /** Registered Conversation target Views, rendered one at a time. */
+    /**
+     * Registered Conversation target Views, rendered one at a time. The active tab bar extends 1px into the
+     * View's top edge at z-index 1; a View with positioned z-indexed content at that edge, such as a sticky
+     * header, sets `isolation: isolate` on its root so the bar stays visible.
+     */
     'conversation.view': { kind: 'list'; scope: 'session'; owner: ConvViewOwnerProps }
     /**
      * Selector-routed replacements for the current Session's resident composer; fixed overlays must
@@ -294,6 +298,12 @@ declare module '@deepseek-ai/dsh-client-ui-slots/client' {
     'conversation.hero.frame': { kind: 'hoc'; scope: 'root'; owner: HeroFrameOwnerProps }
     /** Brand mark shown before the blank-session headline. */
     'conversation.hero.brand.mark': { kind: 'single'; scope: 'root'; owner: HeroBrandMarkOwnerProps }
+    /**
+     * Layers wrapping the default headline text of the standalone blank home; a layer that omits `children`
+     * replaces that text, and the preview badge still follows it. An owner `headline` and embedded occurrences
+     * render outside this slot.
+     */
+    'conversation.hero.headline': { kind: 'hoc'; scope: 'root'; inline: true }
     /** Agent-preset control staged for a New Session. */
     'conversation.hero.agentPreset': { kind: 'single'; scope: 'session-maybe'; owner: HeroAgentPresetOwnerProps }
     /** Compact options right-aligned in the New Session row after the workspace and preset controls; rendered only with a Session. */
@@ -384,6 +394,7 @@ declare module '@deepseek-ai/dsh-client-ui-slots/client' {
         'conversation.input.dock': { kind: 'list'; scope: 'session' }
         'conversation.hero.frame': { kind: 'hoc'; scope: 'root' }
         'conversation.hero.brand.mark': { kind: 'single'; scope: 'root' }
+        'conversation.hero.headline': { kind: 'hoc'; scope: 'root'; inline: true }
         'conversation.hero.workspace': { kind: 'single'; scope: 'root' }
         'conversation.hero.agentPreset': { kind: 'single'; scope: 'session-maybe' }
         'conversation.hero.options': { kind: 'list'; scope: 'session' }

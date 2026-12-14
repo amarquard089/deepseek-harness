@@ -5,7 +5,7 @@
  * official DeepSeek route. The step reuses that page's credential editor in
  * the onboarding plugin's shared modal, so the key is entered once.
  */
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import type { ReactNode } from 'react'
 import type { ObservableSnapshot, SnapshotStore } from '@deepseek-ai/dsh-client-store'
 import type { InjectFace, PropsRuntime, PropsRenderSlots } from '@deepseek-ai/dsh-client-ui-slots/client'
@@ -77,6 +77,15 @@ export function DeepSeekOnboardingDialog(props: DeepSeekOnboardingDialogProps): 
     ) complete()
   }, [complete, readiness.kind, explicit, automatic])
 
+  const finishCredential = useCallback((changed: boolean): void => {
+    if (!changed) {
+      complete()
+      return
+    }
+    void controller.load()
+  }, [complete, controller])
+
+
   if (!automatic && !explicit) return null
 
   switch (readiness.kind) {
@@ -101,14 +110,6 @@ export function DeepSeekOnboardingDialog(props: DeepSeekOnboardingDialogProps): 
   const namespace = state.namespaces.get('llm-deepseek')
   /* v8 ignore next 2 -- credential-missing is derived only from this exact joined row. */
   if (row === undefined || namespace === undefined) return null
-
-  const finishCredential = (changed: boolean): void => {
-    if (!changed) {
-      complete()
-      return
-    }
-    void controller.load()
-  }
 
   const editor = (
     <OnboardingModal title={t('onboardingTitle')}>

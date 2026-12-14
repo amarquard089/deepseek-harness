@@ -6,8 +6,9 @@
  */
 import type { ModelSelectionProjection } from '@deepseek-ai/dsh-agent/types'
 import type {
-  ModelCatalogFailure, ModelProviderGroup, ModelSelection, SessionSelectModelValue,
-} from '@deepseek-ai/dsh-api-session-controller/types'
+  ModelSelection, SessionSelectModelValue,
+} from '@deepseek-ai/dsh-api-remotes/client'
+import type { ModelCatalogFailure, ModelProviderGroup } from '@deepseek-ai/dsh-api-settings-controller/types'
 import type { SubagentAddress } from '@deepseek-ai/dsh-subagent/client'
 import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
 import type { ObservableSnapshot, SnapshotStore } from '@deepseek-ai/dsh-client-store'
