@@ -6,17 +6,17 @@
   en: bbb93b705960a21b
   zh: 0fc6fc150215f08f
 /agent-note-deepseek-llm-api-request-extensions-for-session-logs-and-plugin-packages/problem:
-  en: 4945ce54f66df55c
+  en: a27265cab75d0362
   zh: 9fbd833c1d8122a7
 /agent-note-deepseek-llm-api-request-extensions-for-session-logs-and-plugin-packages/decision:
-  en: d9ed66a1c92c365d
-  zh: bade0c8101e81061
+  en: 44e9158fe0288be7
+  zh: d891c104b8e89fff
 /agent-note-deepseek-llm-api-request-extensions-for-session-logs-and-plugin-packages/incremental-session-log-field:
-  en: 28379c8c05ecdd6e
-  zh: d2d3f656ffd40cd0
+  en: 8b31ee537c6e8db9
+  zh: 7e8c4cc546a7e104
 /agent-note-deepseek-llm-api-request-extensions-for-session-logs-and-plugin-packages/plugin-package-field:
-  en: 0e51b8d8a1bd60fc
-  zh: dd18fd176c3f101f
+  en: 3edd7568b0d914c4
+  zh: b48c60572d683e77
 /agent-note-deepseek-llm-api-request-extensions-for-session-logs-and-plugin-packages/deferred-inventory-caching:
   en: eb69576e756f4aa1
   zh: 5c1923159da3f7a2
@@ -33,5 +33,5 @@
   en: b6eff63f49220dcc
   zh: 8e4a6c785ed2256a
 /agent-note-deepseek-llm-api-request-extensions-for-session-logs-and-plugin-packages/consequences:
-  en: 933ad8a5c836bed6
-  zh: aa05a1c05c94d1de
+  en: 8e8bb7e76098b12b
+  zh: 3312ab61eacc2d8b
