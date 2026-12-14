@@ -69,6 +69,7 @@ import { requestImageTarget, toPiContext } from './context.ts'
 import { resolveImageRequestBudget } from './image-policy.ts'
 import { conversationUpdates, createModels, getSupportedThinkingLevels } from './models.ts'
 import { toStreamChunks } from './stream.ts'
+import { acceptsCustomFetch, appendTransportDetail, createTransportRecorder } from './transport-diagnostics.ts'
 import { bindThinkingToPrefix } from './prefix-binding.ts'
 import type { PrefixDigests } from './prefix-binding.ts'
 import type { PiAiRequestHeaderContext } from './types.ts'
@@ -142,6 +143,11 @@ export interface PiAiAdapterOptions {
    * conversation report them again.
    */
   onThinkingOmitted?: (detail: { provider: string; model: string; count: number }) => void
+  /**
+   * Observe one request whose HTTP exchange failed at the transport layer, with
+   * the cause chain pi-ai discards before reporting `Connection error.`.
+   */
+  onTransportFailure?: (detail: { provider: string; model: string; detail: string }) => void
 }
 
 /** The two auth injectables a pi-ai collection is built with. */
@@ -518,6 +524,20 @@ export class PiAiAdapter extends LlmAdapter {
       // The last response decides: pi-ai reports each one, and a call it
       // resends ends on the response to the request it sent last.
       let lastResponse: ProviderResponse | undefined
+      // Keep what the socket did: pi-ai reports a rejected fetch as the provider
+      // SDK's fixed `Connection error.` and drops the `cause` chain that names
+      // the real failure, so the record has to be taken at the fetch boundary.
+      // Google's adapters build their own transport and reject a supplied
+      // `fetch`, so those routes keep pi-ai's default.
+      const transport = acceptsCustomFetch(model.api)
+        ? createTransportRecorder({
+          onFailure: detail => this.config.onTransportFailure?.({
+            provider: options.provider,
+            model: options.model,
+            detail,
+          }),
+        })
+        : undefined
       const events = snapshot.models.streamSimple(model, context, {
         ...profileOptions(profile, reasoning, apiKey),
         onResponse: (response) => { lastResponse = response },
@@ -526,6 +546,7 @@ export class PiAiAdapter extends LlmAdapter {
         ...options.sessionId === undefined ? {} : { sessionId: String(options.sessionId) },
         signal: watchdog.signal,
         headers: requestHeaders(profile.headers, options, model.baseUrl, this.config.prepareHeaders),
+        ...transport === undefined ? {} : { fetch: transport.fetch },
       })
       const chunks = toStreamChunks(events, model.contextWindow, options.signal, model.id, digest, () => lastResponse)
       const iterator = chunks[Symbol.asyncIterator]()
@@ -537,7 +558,11 @@ export class PiAiAdapter extends LlmAdapter {
             exhausted = true
             return
           }
-          yield result.value
+          // Annotate only the terminal chunk, so the recorded cause cannot leak
+          // onto an earlier chunk of the same failed attempt.
+          yield transport !== undefined && result.value.type === 'finish'
+            ? appendTransportDetail(result.value, transport.take())
+            : result.value
         }
       } finally {
         if (!exhausted) {

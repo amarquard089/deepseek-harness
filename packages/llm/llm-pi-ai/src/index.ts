@@ -313,6 +313,9 @@ export function apply(ctx: Context, config: Config): void {
     onThinkingOmitted: ({ provider, model, count }) => {
       ctx.logger.debug(`llm-pi-ai: omitted stale thinking from ${count} assistant message(s) for route "${provider}/${model}"`)
     },
+    onTransportFailure: ({ provider, model, detail }) => {
+      ctx.logger.warn(`llm-pi-ai: transport failure for route "${provider}/${model}": ${detail}`)
+    },
   })
   // Independent of the route set: signing in is what makes a route worth
   // adding, so the flows are offered before any profile names their provider.
