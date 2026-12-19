@@ -7,7 +7,7 @@ kind: "package-reference"
 
 [English](README.md) | 中文
 
-桌面端产品事件使用可选的产品埋点服务，不包含普通 Web 交互。
+桌面端和 Web 交互遵循产品采集策略。
 
 ## 概述
 
