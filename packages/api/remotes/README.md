@@ -7,7 +7,7 @@ kind: "package-reference"
 
 English | [中文](README.zh.md)
 
-Desktop analytics follows the product collection policy, including its live application setting. Web usage is excluded.
+Desktop and Web interactions follow the product analytics policy.
 
 ## Summary
 
