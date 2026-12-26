@@ -241,7 +241,7 @@
         "--port",
         "{port}"
       ],
-      "expectAliveMs": 12000,
+      "expectAliveMs": 30000,
       "killGraceMs": 8000,
       "timeoutMs": 120000,
       "allowHosts": [],
