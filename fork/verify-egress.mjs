@@ -33,6 +33,7 @@
 // honest expected egress count during a boot is exactly zero.
 
 import { createHash } from 'node:crypto'
+import { createServer } from 'node:net'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
@@ -74,6 +75,21 @@ function dateStamp(date = new Date()) {
  * @param {{pid: number|null}} result Probe outcome, for the root pid.
  * @returns {boolean} True when the expectation is satisfied by this record.
  */
+/** Allocate a free TCP port on the loopback interface for one probe.
+ * @returns {Promise<number>} The port number.
+ */
+function allocateLoopbackPort() {
+  return new Promise((resolvePort, reject) => {
+    const server = createServer()
+    server.once('error', reject)
+    server.listen(0, '127.0.0.1', () => {
+      const address = server.address()
+      const port = typeof address === 'object' && address !== null ? address.port : 0
+      server.close(() => resolvePort(port))
+    })
+  })
+}
+
 export function matchesExpectation(expectation, record, result) {
   if (expectation.kind !== undefined && record.kind !== expectation.kind) return false
   if (expectation.layer !== undefined && record.layer !== expectation.layer) return false
@@ -417,7 +433,8 @@ async function main() {
   if (onlyProbe !== undefined && selected.length === 0) throw new Error('--probe selected no probes')
 
   for (const probe of selected) {
-    const result = await runProbe(probe, { root, shimPath, defaults, undiciAnchors, logDir, homeDir: workDir })
+    const port = await allocateLoopbackPort()
+    const result = await runProbe(probe, { root, shimPath, defaults, undiciAnchors, logDir, homeDir: workDir, port })
     const outcome = evaluateProbe(probe, result, { shimPath, requiredLayers, ownerAllow: ownerAllow.entries })
 
     for (const problem of outcome.vacuity) {
