@@ -230,7 +230,7 @@
     {
       "id": "web-host",
       "purpose": "gate",
-      "description": "Boots the shipped web profile (base + web-app bundles) from source and serves the Web host on an OS-assigned loopback port; the gate stops it with SIGTERM after the liveness window. Keyless.",
+      "description": "Boots the shipped web profile (base + web-app bundles) from source and serves the Web host on a gate-allocated loopback port; the gate stops it with SIGTERM after the liveness window. Keyless.",
       "command": "{node}",
       "args": [
         "--import",
@@ -239,7 +239,7 @@
         "web",
         "--no-open",
         "--port",
-        "0"
+        "{port}"
       ],
       "expectAliveMs": 12000,
       "killGraceMs": 8000,

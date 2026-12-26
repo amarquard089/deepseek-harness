@@ -61,12 +61,12 @@ declare module '@deepseek-ai/dsh-client-ui-slots/client' {
 }
 
 /**
- * Services required by the Conversation plugin. `uiSession.sessionStatus` provides the `useSessionStatus` hook the
+ * Services required by the Conversation plugin. `uiSession:sessionStatus` provides the `useSessionStatus` hook the
  * Conversation shell renders with, and `uiResponsive` provides the input bar's `useMobile`, so the plugin unloads and
  * reloads with them.
  */
 export const inject = [
-  'slots', 'sessions', 'fileUpload', 'uiSession', 'uiSession.sessionStatus', 'uiWorkspace', 'locale', 'configForms',
+  'slots', 'sessions', 'fileUpload', 'uiSession', 'uiSession:sessionStatus', 'uiWorkspace', 'locale', 'configForms',
   'uiResponsive',
 ]
 
@@ -499,6 +499,7 @@ export function apply(ctx: Context, config: SyncedConfig<ConversationConfig>): v
           toggleCommandMenu: undefined,
           stop: undefined,
           retry: undefined,
+          resumeQueue: undefined,
           hooks: {
             stopShortcut,
             busyEnter: submissionPolicy.busyEnter,
@@ -579,6 +580,7 @@ export function apply(ctx: Context, config: SyncedConfig<ConversationConfig>): v
           },
         stop: () => { stop(sessionId) },
         retry: (failureSeq) => { inputHub.retry(sessionId, failureSeq) },
+        resumeQueue: () => scopedConversation(sessions, sessionId).resumeQueue(),
         hooks: {
           stopShortcut,
           busyEnter: submissionPolicy.busyEnter,

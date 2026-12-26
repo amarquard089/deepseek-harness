@@ -32,9 +32,9 @@ export const ALWAYS_STRIPPED_ENV = [
 const OUTPUT_LIMIT_CHARS = 128 * 1024
 
 /**
- * Replace `{shim}`, `{shimPath}`, `{root}`, and `{node}` tokens in one value.
+ * Replace `{shim}`, `{shimPath}`, `{root}`, `{node}`, and `{port}` tokens in one value.
  * @param {unknown} value Value from the policy.
- * @param {{shimUrl: string, shimPath: string, root: string}} context Substitution values.
+ * @param {{shimUrl: string, shimPath: string, root: string, port?: number}} context Substitution values.
  * @returns {unknown} The substituted value.
  */
 export function substitute(value, context) {
@@ -44,6 +44,7 @@ export function substitute(value, context) {
     .replaceAll('{shimPath}', context.shimPath)
     .replaceAll('{root}', context.root)
     .replaceAll('{node}', process.execPath)
+    .replaceAll('{port}', context.port === undefined ? '' : String(context.port))
 }
 
 /**
@@ -125,6 +126,7 @@ export async function runProbe(probe, options) {
     undiciAnchors: options.undiciAnchors,
     home: mkdtempSync(join(options.homeDir, `${probe.id}-`)),
     logPath: join(options.logDir, `${probe.id}.jsonl`),
+    port: options.port,
   }
   rmSync(context.logPath, { force: true })
   const command = String(substitute(probe.command, context))
