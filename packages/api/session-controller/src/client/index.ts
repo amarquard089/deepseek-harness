@@ -2,7 +2,7 @@
 
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-agent/types'
-import type { ConnectionHandle } from '@deepseek-ai/dsh-client-connection/client'
+import type {} from '@deepseek-ai/dsh-client-connection/client'
 import type {} from '@deepseek-ai/dsh-client-file-upload/client'
 import { typertOwnedValue } from '@deepseek-ai/dsh-typert-protocol'
 import { createSessionControlStream } from './transport.ts'
@@ -14,7 +14,6 @@ export {
   createSessionControlStream,
   SessionEventStream,
   SESSION_SEARCH_RESULT_LIMIT,
-  SESSION_SEARCH_SNIPPET_MAX_CODE_POINTS,
 } from './transport.ts'
 export type {
   ClientSessionPageRequest,
@@ -31,10 +30,12 @@ export type { SessionBinding, SessionListState, SessionSummary } from './session
 export type {
   SessionListPhase,
   SessionListSnapshot,
-  SessionSearchResultItem,
   SessionProjectionSnapshot,
 } from './sessions/manager.ts'
 export type {} from '@deepseek-ai/dsh-working-directory/types'
+export type {
+  SessionSearchArchived, SessionSearchFrame, SessionSearchItem, SessionSearchStreamRequest,
+} from '../types.ts'
 export type { Session } from './sessions/session.ts'
 export type {
   ProjectionsBaseline,
@@ -65,7 +66,10 @@ export type {
   SessionLiveEventEntry,
   SessionTransientEventEntry,
 } from './contract/events.ts'
+export { EMPTY_INBOX_DISPLAY } from './contract/snapshot.ts'
 export type {
+  InboxDisplay,
+  InboxDisplayItem,
   OpenState,
   PendingSubmission,
   PendingSubmissionAttachment,
@@ -121,7 +125,7 @@ export const inject = [
  */
 export function apply(ctx: Context): void {
   const remotes = ctx.remote as unknown as SessionRemotes
-  const connection = ctx.get('connection') as ConnectionHandle
+  const connection = ctx.connection
   const sessions = new ClientSessions(ctx, remotes)
   ctx.remote.$on('api-session/added', (summary) => { sessions.handleSessionAdded(summary) })
   ctx.remote.$on('api-session/removed', (sessionId) => { sessions.handleSessionRemoved(sessionId) })

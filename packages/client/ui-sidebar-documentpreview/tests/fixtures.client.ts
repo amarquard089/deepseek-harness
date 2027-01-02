@@ -17,22 +17,24 @@ import { act } from '@testing-library/react'
 import { createElement, useSyncExternalStore } from 'react'
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
 import type { RemoteFailure, RemoteResult } from '@deepseek-ai/dsh-api-remotes/client'
-import type { ResourceSnapshot } from '@deepseek-ai/dsh-client-resources/client'
+import type { ResourceSnapshot, Resources } from '@deepseek-ai/dsh-client-resources/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { WorkspaceFileStat, WorkspaceFileText } from '@deepseek-ai/dsh-api-workspace-files/types'
 import type { SessionSnapshot } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { SnapshotSelectorHook } from '@deepseek-ai/dsh-client-store/client'
 import type { TextPreviewProps } from '../src/client/TextPreview.tsx'
 import { textFace } from '../src/client/face.ts'
-import type { TextInjected } from '../src/client/face.ts'
-import type { DocumentFileBytes, ReadDocumentBytes, ReadWorkspaceFilePage, SessionFile } from '../src/client/rpc.ts'
+import type { DocumentEditing, TextInjected } from '../src/client/face.ts'
+import type {
+  DocumentFileBytes, ReadDocumentBytes, ReadWorkspaceFilePage, SessionFile, StatDocument, WriteDocumentBytes,
+} from '../src/client/rpc.ts'
 import { createTextStore } from '../src/client/store.ts'
 import type { TextStore } from '../src/client/store.ts'
+import { UnsavedTabs } from '../src/client/unsaved.ts'
 import type { DocumentPreviewProps } from '../src/client/document/contract.ts'
 import type { CodeViewerInput } from '@deepseek-ai/dsh-client-ui-code-viewer/client'
-import { CodeViewer } from '@deepseek-ai/dsh-client-ui-code-viewer/src/client/CodeViewer.tsx'
-import { TextBody } from '../src/client/text/TextBody.tsx'
-import { textBodyDefinition } from '../src/client/text/index.ts'
+import { LazyCodeViewer } from '@deepseek-ai/dsh-client-ui-code-viewer/src/client/LazyCodeViewer.tsx'
+import { CODE_BODY_ID } from '../src/client/code/index.ts'
 import type { TabId } from '@deepseek-ai/dsh-client-ui-dockkit/client'
 
 type BodySlot = PropsRenderSlots<'sidebar.right.tab.document'>['renderSlot']
@@ -44,17 +46,18 @@ export function createResources(): ResourceRegistry {
 }
 
 const noopRegisterEditor = () => () => {}
-const emptyFindShortcut: <T>(select: (value: undefined) => T) => T = select => select(undefined)
+const emptyShortcut: <T>(select: (value: undefined) => T) => T = select => select(undefined)
 const lightColorScheme: <T>(select: (value: 'light') => T) => T = select => select('light')
 const echoTranslate = (key: string): string => key
 
-/** Factory renderer mounting the real `CodeViewer` for `code.viewer` occurrences without keyboard or theme services. */
+/** Factory renderer mounting the real `LazyCodeViewer` for `code.viewer` occurrences without keyboard or theme services. */
 export const codeViewerFactory: PropsRenderFactories['renderFactorySlot'] = (name, input) => {
   if (name !== 'code.viewer') return createElement('div', { 'data-navigator-factory': name })
-  return createElement(CodeViewer, {
+  return createElement(LazyCodeViewer, {
     ...(input as CodeViewerInput),
     registerEditor: noopRegisterEditor,
-    useFindShortcut: emptyFindShortcut,
+    useFindShortcut: emptyShortcut,
+    useSaveShortcut: emptyShortcut,
     useColorScheme: lightColorScheme,
     t: echoTranslate,
   })
@@ -82,6 +85,36 @@ export const FILE: SessionFile = { sessionId: SESSION, path: PATH }
 /** One page the Host would return: the lines joined without a terminator, and their count. */
 export function page(offset: number, lines: readonly string[], eof: boolean, version = 'v1'): RemoteResult<WorkspaceFileText> {
   return { ok: true, value: { absolutePath: ABSOLUTE_PATH, version, offset, text: lines.join('\n'), lines: lines.length, eof, bytes: 100 } }
+}
+
+/** One complete file the Host would return. */
+export function complete(body: string | Uint8Array, version = 'v1'): RemoteResult<DocumentFileBytes> {
+  const bytes = Uint8Array.from(typeof body === 'string' ? new TextEncoder().encode(body) : body)
+  // Settling at once keeps the order of a staged race apart from how long this environment takes to read a Blob.
+  const data = Object.assign(new Blob([bytes]), { arrayBuffer: () => Promise.resolve(bytes.slice().buffer) })
+  return { ok: true, value: { absolutePath: ABSOLUTE_PATH, version, offset: 0, eof: true, bytes: bytes.byteLength, data } }
+}
+
+/** One answered write or version check. */
+export function stat(version: string): RemoteResult<WorkspaceFileStat> {
+  return { ok: true, value: { absolutePath: ABSOLUTE_PATH, version, bytes: 1 } }
+}
+
+/** Host access for edit mode, scripted by the spec. */
+export function editAccess(instance?: ReturnType<TextStore['create']>) {
+  const marks = new Set<object>()
+  return {
+    write: vi.fn<WriteDocumentBytes>(), stat: vi.fn<StatDocument>(), unsaved: new UnsavedTabs(),
+    tabState: (_sessionId: SessionId, id: TabId) => instance?.getSnapshot().byTab[id],
+    markDirty: () => {
+      const mark = {}
+      marks.add(mark)
+      return () => { marks.delete(mark) }
+    },
+    notifyFailure: vi.fn<NonNullable<DocumentEditing['notifyFailure']>>(),
+    /** How many marks of unsaved changes the tab holds now. */
+    marks: () => marks.size,
+  }
 }
 
 /** One failed page read. */
@@ -137,6 +170,8 @@ export interface Harness {
   read: Mock<ReadWorkspaceFilePage>
   /** The complete byte reader. */
   bytes: Mock<ReadDocumentBytes>
+  /** The scripted writes, version checks, and unsaved-tab records. */
+  access: ReturnType<typeof editAccess>
   /** The tab record's lifetime. */
   controller: AbortController
   /** Current file metadata. */
@@ -147,14 +182,16 @@ export interface Harness {
   props: (navigation?: { params?: unknown; revision: number }) => TextPreviewProps
   /** Script what one offset resolves to from now on. */
   script(offset: number, result: RemoteResult<WorkspaceFileText>): void
-  /** Publish another metadata version without acknowledging any tab's content. */
+  /** Publish another metadata version to every subscriber without acknowledging any tab's content. */
   setVersion(version: string | undefined): void
-  /** Script the next render's `useResource` as failed with `failure`, or live again with `undefined`. */
+  /** Publish the metadata as failed with `failure`, or live again with `undefined`. */
   setFailure(failure: RemoteFailure | undefined): void
   /** Report whether the `files` page type is registered, which the handoff asks before it opens one. */
   setFileBrowser(registered: boolean): void
   /** Move the session's directory, which roots the file browser's tree; `undefined` for an unknown one. */
   setDirectory(directory: string | undefined): void
+  /** Addresses that already have a tab in the session. */
+  openAddresses: Set<string>
 }
 
 /**
@@ -168,32 +205,38 @@ export function harness(
   script: Record<number, RemoteResult<WorkspaceFileText>> = {},
   tabId = TAB_ID,
   address = ADDRESS,
+  host?: { id: string; cwd: string },
 ): Harness {
   const instance = createTextStore().create()
   const pages: Record<number, RemoteResult<WorkspaceFileText>> = { ...script }
   const read = vi.fn<ReadWorkspaceFilePage>((_session, _path, offset) =>
     Promise.resolve(pages[offset] ?? failure('workspace-file/not-found', { path: PATH })))
   const bytes = vi.fn<ReadDocumentBytes>()
-  const face = textFace(read, bytes, createResources())(SESSION, instance.actions)
-  const current = { version: 'v1' as string | undefined, failure: undefined as RemoteFailure | undefined, snapshot: meta('v1', undefined) }
-  const refresh = (): void => { current.snapshot = meta(current.version, current.failure) }
-  const useResource = vi.fn<() => ResourceSnapshot<WorkspaceFileStat>>(() => current.snapshot)
+  const access = editAccess(instance)
+  const current = { version: 'v1' as string | undefined, failure: undefined as RemoteFailure | undefined }
+  // The face subscribes to the same source that the component's `useResource` reads.
+  const metadata = createSnapshotStore(meta(current.version, current.failure))
+  const resources: Resources = { source: () => metadata, register: () => () => {}, pin: () => {} }
+  const face = textFace(read, bytes, resources, access)(SESSION, instance.actions)
+  const refresh = (): void => { act(() => { metadata.set(meta(current.version, current.failure)) }) }
+  const useResource = vi.fn<() => ResourceSnapshot<WorkspaceFileStat>>(() => metadata.getSnapshot())
   const controller = new AbortController()
   onTestFinished(() => { controller.abort() })
   const tabActions = { bindCommands: vi.fn(() => vi.fn()), openResource: vi.fn(), openTab: vi.fn(), close: vi.fn(), replace: vi.fn() }
   const browser = { registered: true, directory: ROOT as string | undefined }
+  const openAddresses = new Set([address])
   const useSession: SnapshotSelectorHook<SessionSnapshot> = select => select(sessionSnapshot(SESSION))
-  const definitions = [textBodyDefinition(() => t('viewer.text'))]
-  // The document slot renders the plain body; other positions mark their input.
-  const renderSlot: TextPreviewProps['renderSlot'] = (key: string, owner: unknown, opts?: { hookContext?: unknown }) =>
-    key === 'sidebar.right.tab.document'
-      ? createElement(TextBody, {
-        ...owner as object, useTabInfo: opts?.hookContext, sessionId: SESSION, useResource,
-      } as DocumentPreviewProps)
-      : key === 'sidebar.right.tab.document.action' ? null : createElement('div', {
-        'data-slot': key,
-        'data-slot-path': (owner as { absolutePath: string }).absolutePath,
-      })
+  const definitions = [rowDefinition]
+  const renderSlot: TextPreviewProps['renderSlot'] = (key: string, owner: unknown) => {
+    if (key === 'sidebar.right.tab.document') {
+      return createElement(FixtureRows, { content: (owner as DocumentPreviewProps).content })
+    }
+    if (key === 'sidebar.right.tab.document.action') return null
+    return createElement('div', {
+      'data-slot': key,
+      'data-slot-path': (owner as { absolutePath: string }).absolutePath,
+    })
+  }
   const props = (navigation: { params?: unknown; revision: number } = { revision: 1 }) => ({
     useTabInfo: () => ({
       sidebar: { expanded: true, fullscreen: false },
@@ -210,14 +253,11 @@ export function harness(
     useContextMenu: contextMenuHook(),
     useStore: hookOf(instance),
     actions: instance.actions,
-    loadPage: face.loadPage,
-    reloadPages: face.reloadPages,
-    prepareRenderer: face.prepareRenderer, loadAll: face.loadAll,
-    reloadAll: face.reloadAll,
-    addResource: face.addResource, setResources: face.setResources,
+    ...face,
+    isOpen: (target: string) => openAddresses.has(target),
     useDirectoryPreviews: (select: (registered: boolean) => unknown) => select(browser.registered),
     useSession,
-    useProjection: (key: string) => key === 'workingDirectory' ? browser.directory : undefined,
+    useProjection: (key: string) => key === 'workingDirectory' ? browser.directory : host,
     useDocumentPreviews: () => definitions,
     renderSlot,
     renderFactorySlot: (key: string) => createElement('div', { 'data-navigator-factory': key }),
@@ -229,8 +269,9 @@ export function harness(
     tabActions,
     read,
     bytes,
+    access,
     controller,
-    get file() { return current.snapshot.value },
+    get file() { return metadata.getSnapshot().value },
     useResource,
     props,
     script(offset, result) { pages[offset] = result },
@@ -238,12 +279,13 @@ export function harness(
     setFailure(failure) { current.failure = failure; refresh() },
     setFileBrowser(registered) { browser.registered = registered },
     setDirectory(directory) { browser.directory = directory },
+    openAddresses,
   }
 }
 
 /** Native byte result returned by the generated workspace Remote. */
 export function byteResult(data = new Uint8Array([0, 1, 255])): RemoteResult<DocumentFileBytes> {
-  return { ok: true, value: { absolutePath: '/host/notes', version: 'v1', offset: 0, eof: true, bytes: data.byteLength, data } }
+  return { ok: true, value: { absolutePath: '/host/notes', version: 'v1', offset: 0, eof: true, bytes: data.byteLength, data: new Blob([data]) } }
 }
 
 /**
@@ -260,3 +302,18 @@ export function unservedConfigForms(): never {
     whileServed: () => () => {},
   } as never
 }
+
+/** A DOM-based renderer exercises the document owner's source-row navigation without mounting CodeMirror. */
+export function FixtureRows({ content }: Pick<DocumentPreviewProps, 'content'>) {
+  if (content.kind !== 'text') return null
+  return content.pages.flatMap((page) => {
+    if (page.lines === 0) return []
+    return page.text.split('\n').map((line, index) => createElement('div', {
+      key: page.offset + index, 'data-textpreview-line': page.offset + index,
+    }, line + '\n'))
+  })
+}
+
+export const rowDefinition = {
+  id: CODE_BODY_ID, extensions: [], priority: 'builtin', title: () => 'Code', loading: 'text-pages', wrap: true, sourceLines: true,
+} as const

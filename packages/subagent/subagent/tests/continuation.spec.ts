@@ -13,7 +13,7 @@ import { liveConfig } from '../../../settings/settings/tests/live-config.ts'
 import type { Agent, ModelSelection } from '@deepseek-ai/dsh-agent'
 import { agentEvents, foldConsumedWork } from '@deepseek-ai/dsh-agent'
 import AgentLoop from '@deepseek-ai/dsh-agent-loop'
-import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
+import { createTestAgent, mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { type SessionId, SessionLogOffset, SessionSeq } from '@deepseek-ai/dsh-session'
 import type { Session, SessionEvent, SessionEventMap } from '@deepseek-ai/dsh-session'
 import * as JsonlSessionPersistence from '@deepseek-ai/dsh-session-persistence-jsonl'
@@ -99,23 +99,25 @@ async function setupWith(
   if (options.persistence !== false) {
     root = mkdtempSync(join(tmpdir(), 'dsh-subagent-continuation-'))
     const persistedRoot = root
-    const persistenceFiber = await ctx.plugin(JsonlSessionPersistence, { root })
+    const persistenceFiber = ctx.use(JsonlSessionPersistence, { root })
+    await persistenceFiber
     disposePersistence = () => persistenceFiber.dispose()
     cleanups.push(async () => {
       await persistenceFiber.dispose()
       rmSync(persistedRoot, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
     })
   }
-  const loop = await ctx.plugin(AgentLoop, {})
-  if (options.sessionQuery !== false) await ctx.plugin(TestSessionQuery)
+  const loop = ctx.use(AgentLoop, {})
+  await loop
+  if (options.sessionQuery !== false) await ctx.use(TestSessionQuery)
   await mountWorkingDirectoryFixture(ctx)
-  if (ctx.get('sessionProjections') === undefined) await ctx.plugin(SessionProjectionRegistry)
+  if (ctx.get('sessionProjections') === undefined) await ctx.use(SessionProjectionRegistry)
   subagentConfigs.set(ctx, await liveConfig(ctx, SubagentRuntime,
     options.maxActiveSubagents === undefined ? {} : { maxActiveSubagents: options.maxActiveSubagents }))
-  await ctx.plugin(SubagentSpawn, { providerName: 'spawn' })
-  await ctx.plugin(SubagentFork, { providerName: 'fork' })
+  await ctx.use(SubagentSpawn, { providerName: 'spawn' })
+  await ctx.use(SubagentFork, { providerName: 'fork' })
   ctx.llm.registerAdapter(['mock'], adapter)
-  const parent = await ctx.agentLoop.create(brandString<SessionId>('parent'), { provider: 'mock', model: 'mock' })
+  const parent = await createTestAgent(ctx, brandString<SessionId>('parent'), { provider: 'mock', model: 'mock' })
   return { ctx, parent, disposePersistence, root, loop }
 }
 
@@ -275,9 +277,9 @@ describe('continuable activation capacity', () => {
     const ctx = new Context()
     try {
       await mountWorkingDirectoryFixture(ctx)
-      await ctx.plugin(PersistedSessionDataService)
-      if (ctx.get('sessionProjections') === undefined) await ctx.plugin(SessionProjectionRegistry)
-      await expect(ctx.plugin(SubagentRuntime, { maxActiveSubagents })).rejects.toThrow()
+      await ctx.use(PersistedSessionDataService)
+      if (ctx.get('sessionProjections') === undefined) await ctx.use(SessionProjectionRegistry)
+      await expect(ctx.use(SubagentRuntime, { maxActiveSubagents })).rejects.toThrow()
     } finally {
       await ctx.fiber.dispose()
     }
@@ -287,8 +289,8 @@ describe('continuable activation capacity', () => {
     const ctx = new Context()
     try {
       await mountWorkingDirectoryFixture(ctx)
-      await ctx.plugin(PersistedSessionDataService)
-      if (ctx.get('sessionProjections') === undefined) await ctx.plugin(SessionProjectionRegistry)
+      await ctx.use(PersistedSessionDataService)
+      if (ctx.get('sessionProjections') === undefined) await ctx.use(SessionProjectionRegistry)
       const live = await liveConfig(ctx, SubagentRuntime, { maxDepth: 4 })
       subagentConfigs.set(ctx, live)
       const fiber = live.fiber
@@ -369,7 +371,7 @@ describe('continuable activation capacity', () => {
       ...Array.from({ length: 3 }, () => ({ chunks: textResponse('done'), gate: release.promise })),
     ])
     const { ctx, parent } = await setupWith(adapter, { maxActiveSubagents: 3 })
-    const other = await ctx.agentLoop.create(brandString<SessionId>('other-root'), { provider: 'mock', model: 'mock' })
+    const other = await createTestAgent(ctx, brandString<SessionId>('other-root'), { provider: 'mock', model: 'mock' })
     parkParent(ctx, parent)
     parkParent(ctx, other)
     try {
@@ -816,7 +818,7 @@ describe('SubagentRuntime.startActivation', () => {
 
   it('rejects local creation without a complete model before publishing a child', async () => {
     const { ctx } = await setup([])
-    const routeless = await ctx.agentLoop.create(brandString<SessionId>('routeless'), {})
+    const routeless = await createTestAgent(ctx, brandString<SessionId>('routeless'), {})
     const create = vi.spyOn(managerState(ctx).ownerCtx.agents, 'create')
     try {
       await expect(ctx.subagents.startActivation({ ...startSpec(routeless), delivery: 'parent' }))
@@ -1004,7 +1006,7 @@ describe('continuable model selection', () => {
   it.each(['live', 'cold'] as const)('requires an exact ancestor or user authority for a %s child', async (residency) => {
     const { ctx, parent } = await setup(residency === 'live' ? ['hang'] : [textResponse('done')])
     parkParent(ctx, parent)
-    const stranger = await ctx.agentLoop.create(brandString<SessionId>('selection-stranger'), { provider: 'mock', model: 'mock' })
+    const stranger = await createTestAgent(ctx, brandString<SessionId>('selection-stranger'), { provider: 'mock', model: 'mock' })
     try {
       const target = await ctx.subagents.startActivation({ ...startSpec(parent), delivery: residency === 'live' ? 'caller' : 'parent' })
       if (residency === 'cold') await waitNoActivation(ctx, target.childId)
@@ -1142,7 +1144,7 @@ describe('continuable model selection', () => {
 
   it('rejects a queued selection when an external child id is reused by another root', async () => {
     const { ctx, parent } = await setup([])
-    const other = await ctx.agentLoop.create(brandString<SessionId>('replacement-model-owner'), { provider: 'mock', model: 'mock' })
+    const other = await createTestAgent(ctx, brandString<SessionId>('replacement-model-owner'), { provider: 'mock', model: 'mock' })
     const childId = brandString<SessionId>('reused-external-model-target')
     ctx.subagents.registerProvider({
       name: 'external-selection', inheritsParentContext: false,
@@ -1552,7 +1554,7 @@ describe('continuable image Queue prompts', () => {
 
   it('admits an image message to a routeless tree root without borrowing the sending child model', async () => {
     const { ctx } = await setup(['hang'])
-    const root = await ctx.agentLoop.create(brandString<SessionId>('routeless-image-root'), {})
+    const root = await createTestAgent(ctx, brandString<SessionId>('routeless-image-root'), {})
     const started = await ctx.subagents.startActivation({
       ...startSpec(root), delivery: 'caller', agentOptions: { provider: 'mock', model: 'child-model' },
     })
@@ -2192,8 +2194,12 @@ describe('continuable child ownership', () => {
         expect(await proposed()).toEqual({ kind: 'enter', messages: [] })
       }
       const cancel = vi.spyOn(agent, 'cancel')
-      await ctx.parallel('workspace/session-stop', { sessionId: parent.id })
+      const stopped = ctx.parallel('workspace/session-stop', { sessionIds: [parent.id] })
       expect(cancel).toHaveBeenCalledExactlyOnceWith({ kind: 'parent' })
+      // The gated model response ignores cancellation; the stop resolves once the leaf's turn ends and it is disposed.
+      releaseLeaf.resolve(undefined)
+      await stopped
+      expect(ctx.agents.get(leaf.childId)).toBeUndefined()
     } finally {
       releaseCreator.resolve(undefined)
       releaseLeaf.resolve(undefined)
@@ -2546,20 +2552,21 @@ describe('continuable durability and teardown', () => {
     const ctx = new Context()
     await mountAgentLoopTestDependencies(ctx)
     const root = mkdtempSync(join(tmpdir(), 'dsh-subagent-continuation-'))
-    const persistence = await ctx.plugin(JsonlSessionPersistence, { root })
+    const persistence = ctx.use(JsonlSessionPersistence, { root })
+    await persistence
     cleanups.push(async () => {
       await ctx.fiber.dispose()
       await persistence.dispose()
       rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
     })
-    await ctx.plugin(AgentLoop, {})
-    await ctx.plugin(TestSessionQuery)
+    await ctx.use(AgentLoop, {})
+    await ctx.use(TestSessionQuery)
     await mountWorkingDirectoryFixture(ctx)
-    if (ctx.get('sessionProjections') === undefined) await ctx.plugin(SessionProjectionRegistry)
-    await createScope(ctx, {}).ctx.plugin(SubagentRuntime, {})
-    await ctx.plugin(SubagentSpawn, { providerName: 'spawn' })
+    if (ctx.get('sessionProjections') === undefined) await ctx.use(SessionProjectionRegistry)
+    await createScope(ctx, {}).ctx.use(SubagentRuntime, {})
+    await ctx.use(SubagentSpawn, { providerName: 'spawn' })
     ctx.llm.registerAdapter(['mock'], new MockAdapter([textResponse('answer')]))
-    const parent = await ctx.agentLoop.create(brandString<SessionId>('parent'), { provider: 'mock', model: 'mock' })
+    const parent = await createTestAgent(ctx, brandString<SessionId>('parent'), { provider: 'mock', model: 'mock' })
 
     const started = await ctx.subagents.startActivation({ ...startSpec(parent), delivery: 'caller' })
 
@@ -2632,7 +2639,7 @@ describe('continuable durability and teardown', () => {
       { chunks: textResponse('sibling follow-up') },
     ])
     const { ctx, parent } = await setupWith(adapter)
-    const siblingParent = await ctx.agentLoop.create(
+    const siblingParent = await createTestAgent(ctx,
       brandString<SessionId>('sibling-parent'),
       { provider: 'mock', model: 'mock' },
     )
@@ -2787,7 +2794,7 @@ describe('continuable durability and teardown', () => {
     }
   })
 
-  it('awaits and rolls back an admitted materialization below a scoped root', async () => {
+  it.each(['drain', 'stop'] as const)('awaits and rolls back an admitted materialization below a scoped root (%s)', async (scope) => {
     const { ctx, parent } = await setup([])
     const agents = managerState(ctx).ownerCtx.agents
     const create = agents.create.bind(agents)
@@ -2804,14 +2811,18 @@ describe('continuable durability and teardown', () => {
       const starting = ctx.subagents.startActivation({ ...startSpec(parent), delivery: 'parent' })
       const childId = await published.promise
       let drainResolved = false
-      const drained = ctx.subagents.drainDescendants([parent]).then(() => {
+      const scoped = scope === 'drain'
+        ? ctx.subagents.drainDescendants([parent])
+        : ctx.parallel('workspace/session-stop', { sessionIds: [parent.id] })
+      const drained = scoped.then(() => {
         drainResolved = true
       })
       await Promise.resolve()
       expect(drainResolved).toBe(false)
 
       releaseMaterialization.resolve(undefined)
-      await expect(starting).rejects.toMatchObject({ code: 'DRAINING' })
+      // A stop leaves admission open; only a drain marks the tree root as closing.
+      await expect(starting).rejects.toMatchObject(scope === 'drain' ? { code: 'DRAINING' } : { name: 'AbortError' })
       await drained
       expect(ctx.agents.get(childId)).toBeUndefined()
     } finally {
@@ -3901,7 +3912,7 @@ describe('continuable settlement delivery', () => {
 
   it('includes the child answer when messaging is available', async () => {
     const { ctx, parent } = await setup([textResponse('the answer'), textResponse('parent ack')])
-    await ctx.plugin(SubagentControl)
+    await ctx.use(SubagentControl)
     const started = await ctx.subagents.startActivation({ ...startSpec(parent), delivery: 'parent' })
     await waitNoActivation(ctx, started.childId)
 
@@ -4033,7 +4044,7 @@ describe('continuable settlement delivery', () => {
       ]
     }
     const { ctx, parent } = await setup(Array.from({ length: 6 }, () => respond))
-    await ctx.plugin(SubagentControl)
+    await ctx.use(SubagentControl)
     ctx.tools.register(defineTool({
       name: 'noop',
       description: 'does nothing',
@@ -4935,18 +4946,20 @@ describe('continuable errors', () => {
     const ctx = new Context()
     await mountAgentLoopTestDependencies(ctx)
     const root = mkdtempSync(join(tmpdir(), 'dsh-subagent-continuation-'))
-    const persistenceFiber = await ctx.plugin(JsonlSessionPersistence, { root })
+    const persistenceFiber = ctx.use(JsonlSessionPersistence, { root })
+    await persistenceFiber
     cleanups.push(async () => {
       await persistenceFiber.dispose()
       rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
     })
-    await ctx.plugin(AgentLoop, {})
+    await ctx.use(AgentLoop, {})
     await mountWorkingDirectoryFixture(ctx)
-    if (ctx.get('sessionProjections') === undefined) await ctx.plugin(SessionProjectionRegistry)
-    const serviceFiber = await ctx.plugin(SubagentRuntime)
-    await ctx.plugin(SubagentSpawn, { providerName: 'spawn' })
+    if (ctx.get('sessionProjections') === undefined) await ctx.use(SessionProjectionRegistry)
+    const serviceFiber = ctx.use(SubagentRuntime)
+    await serviceFiber
+    await ctx.use(SubagentSpawn, { providerName: 'spawn' })
     ctx.llm.registerAdapter(['mock'], adapter)
-    const parent = await ctx.agentLoop.create(brandString<SessionId>('parent'), { provider: 'mock', model: 'mock' })
+    const parent = await createTestAgent(ctx, brandString<SessionId>('parent'), { provider: 'mock', model: 'mock' })
     const started = await ctx.subagents.startActivation({ ...startSpec(parent), delivery: 'parent' })
     await vi.waitFor(() => { expect(ctx.agents.get(started.childId)).toBeDefined() })
 
@@ -5099,7 +5112,7 @@ describe('SubagentRuntime.interrupt', () => {
     const siblingStart = await ctx.subagents.startActivation({ ...startSpec(parent), delivery: 'parent' })
     await vi.waitFor(() => { expect(adapter.requests).toHaveLength(2) })
     const sibling = ctx.agents.get(siblingStart.childId)!
-    const stranger = await ctx.agentLoop.create(brandString<SessionId>('stranger'), { provider: 'mock', model: 'mock' })
+    const stranger = await createTestAgent(ctx, brandString<SessionId>('stranger'), { provider: 'mock', model: 'mock' })
     const stale = { ...parent, id: parent.id } as Agent
     const cancelSpy = vi.spyOn(target, 'cancel')
 

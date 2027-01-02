@@ -7,11 +7,25 @@
 
 import { Context, Service } from '@deepseek-ai/cordis'
 import type {
+  RemoteInvocation,
   RemoteWireArgs,
   TypertContextMap,
+  TypertRegistryContract,
   TypertResourceReader,
   TypertResourceReaders,
 } from './types.ts'
+
+declare module '@deepseek-ai/cordis' {
+  interface Context {
+    typert: TypertRegistryContract
+    /**
+     * The Remote call this Context was derived for, or `undefined` on a
+     * Context no Remote call derived. A Service method reads it as
+     * `this.ctx.invocation`.
+     */
+    readonly invocation: RemoteInvocation | undefined
+  }
+}
 
 export { RemoteError, remoteErrorOf } from './remote-error.ts'
 export { TYPERT_OWNED_VALUE, isTypertOwnedValue, typertOwnedValue } from './owned-value.ts'
@@ -270,8 +284,8 @@ export abstract class TypertRemoteService<out T = never> extends Service<T> {
  * tree registers it on the root, where it outlives any one Service.
  */
 function provideInvocationAccessor(ctx: Context): void {
-  if (Object.hasOwn(ctx[Context.root].reflect.props, 'invocation')) return
-  ctx[Context.root].accessor('invocation', { get: () => undefined })
+  if (Object.hasOwn(ctx[Context.root][Context.services].props, 'invocation')) return
+  ctx[Context.root][Context.services].accessor('invocation', { get: () => undefined })
 }
 
 /**

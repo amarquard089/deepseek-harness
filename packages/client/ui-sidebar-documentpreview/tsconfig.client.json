@@ -43,6 +43,9 @@
       "path": "../ui-dockkit"
     },
     {
+      "path": "../ui-layout"
+    },
+    {
       "path": "../ui-primitives"
     },
     {
@@ -64,7 +67,16 @@
       "path": "../../api/workspace-files/tsconfig.client.json"
     },
     {
+      "path": "../../typert/protocol"
+    },
+    {
+      "path": "../../util/crypto"
+    },
+    {
       "path": "../../util/workspace-path"
+    },
+    {
+      "path": "../../session/working-directory"
     },
     {
       "path": "../connection/tsconfig.client.json"

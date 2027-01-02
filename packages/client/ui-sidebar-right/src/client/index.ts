@@ -10,7 +10,7 @@ import type {} from '@deepseek-ai/dsh-client-ui-context-menu/client'
 import type {} from '@deepseek-ai/dsh-client-shortcuts/client'
 import { observeSidebarFocus } from './focus.ts'
 import { registerSidebarShortcuts } from './shortcuts.ts'
-import type { Context as ClientContext } from '@deepseek-ai/cordis'
+import { Context as ClientContext } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-client-resources/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-client-ui-session/client'
@@ -58,8 +58,7 @@ export type {
   SidebarRightNavigationParams, SidebarRightResourceParams, SidebarRightResourceParamsMap,
   SidebarRightTabParams, SidebarRightTabParamsFor, SidebarRightTabParamsMap,
 } from './contract/params.ts'
-// The layout ids and rectangle the navigation face takes, so a caller needs no import from the kit.
-export type { FloatRect, PaneId, TabId, TabRecord } from '@deepseek-ai/dsh-client-ui-dockkit/client'
+export type { FloatRect, PaneId, TabId, TabOpenMode, TabRecord } from '@deepseek-ai/dsh-client-ui-dockkit/client'
 export type { PinResource, SidebarRightNavigator, TabOccurrence, SidebarRightOccurrenceId } from './tab-domain.ts'
 export type { SidebarRightKey } from './locales.ts'
 export type { OpenContentIntent } from './stores.ts'
@@ -75,6 +74,18 @@ const NS = 'sidebarRight'
 export const inject = ['contextMenus', 'slots', 'layout', 'locale', 'resources', 'sessions', 'uiSession', 'shortcuts', 'uiResponsive']
 
 declare module '@deepseek-ai/cordis' {
+  interface Events {
+    /**
+     * A tab released outside the Sidebar. Acceptance keeps the tab in place.
+     * @mode bail
+     * @param sessionId - Session owning the tab.
+     * @param tabId - Dragged tab.
+     * @param x - Horizontal viewport coordinate.
+     * @param y - Vertical viewport coordinate.
+     */
+    'sidebar-right/drop-outside'(sessionId: SessionId, tabId: TabId, x: number, y: number): true | undefined
+  }
+
   interface Context {
     /** Right-Sidebar navigation and presentation face. */
     sidebarRight: SidebarRightController
@@ -121,6 +132,7 @@ export function apply(ctx: ClientContext): void {
       openWithFocus: (sessionId, open) => { openWithPaneFocus(document, sessionId, open) },
       closeWithFocus: (sessionId, paneId, close) => { closeWithPaneFocus(document, sessionId, paneId, close) },
     },
+    (sessionId, untilMount) => views.retain(sessionId, untilMount),
   )
   ctx.effect(() => ctx.slots.inject('contextMenu.icon', () => ctx.slots.register({
     name: 'contextMenu.icon', key: 'sidebar.close',
@@ -172,8 +184,8 @@ export function apply(ctx: ClientContext): void {
       present(undefined)
     }
   }, 'ui-sidebar-right: on-screen Session')
-  const disposeRegistry = ctx.reflect.provide('sidebarRightTabs', tabs)
-  const disposeService = ctx.reflect.provide('sidebarRight', controller)
+  const disposeRegistry = ctx[ClientContext.services].provide('sidebarRightTabs', tabs)
+  const disposeService = ctx[ClientContext.services].provide('sidebarRight', controller)
   // Registered first, so it tears down last: the faces outlive every seat and
   // type that reaches for them. provide()'s disposer settles asynchronously;
   // teardown is synchronous fire-and-forget, matching ui-layout's root entry.
@@ -245,6 +257,7 @@ export function apply(ctx: ClientContext): void {
         store,
         inject: (sessionId): SidebarRightInjected => ({
           ...injected,
+          dropOutside: (tabId, x, y) => ctx.bail('sidebar-right/drop-outside', sessionId, tabId, x, y) === true,
           hooks: {
             contextMenuTarget: ctx.contextMenus.active, shortcuts: ctx.shortcuts.catalog, tabTypes, flash: controller.flashOf(sessionId),
           },
@@ -253,7 +266,11 @@ export function apply(ctx: ClientContext): void {
             try { controller.closeIn(sessionId, tabId) }
             catch (error) { console.error('Sidebar tab close failed:', error) }
           },
-          keyedHooks: { tabNavigation: key => controller.tabDomain.occurrence(sessionId, { id: key as TabId }).navigation },
+          keyedHooks: {
+            tabNavigation: key => controller.tabDomain.occurrence(sessionId, { id: key as TabId }).navigation,
+            tabKeepMounted: key => controller.tabDomain.occurrence(sessionId, { id: key as TabId }).keepMounted,
+            tabDirty: key => controller.tabDomain.occurrence(sessionId, { id: key as TabId }).dirty,
+          },
           occurrence: tab => controller.tabDomain.occurrence(sessionId, tab),
         }),
       }, RightbarSeat)

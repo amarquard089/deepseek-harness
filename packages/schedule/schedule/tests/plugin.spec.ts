@@ -63,7 +63,8 @@ describe('shared Schedule management', () => {
       await test.service.create({ prompt: 'First', title: 'First', timing: { kind: 'after', after_seconds: 1 }, target: { kind: 'session', sessionId: agent.session.id } }, agent.session.id)
       await vi.advanceTimersByTimeAsync(2000)
       expect(agent.followup).not.toHaveBeenCalled()
-      const first = await test.ctx.plugin(controller)
+      const first = test.ctx.use(controller)
+      await first
       await vi.advanceTimersByTimeAsync(0)
       expect(agent.followup).toHaveBeenCalledOnce()
       expect((await test.service.list({ active: true })).items).toEqual([])
@@ -72,7 +73,7 @@ describe('shared Schedule management', () => {
       await test.service.create({ prompt: 'Second', title: 'Second', timing: { kind: 'after', after_seconds: 1 }, target: { kind: 'session', sessionId: agent.session.id } }, agent.session.id)
       await vi.advanceTimersByTimeAsync(2000)
       expect(agent.followup).toHaveBeenCalledOnce()
-      await test.ctx.plugin(controller)
+      await test.ctx.use(controller)
       await vi.advanceTimersByTimeAsync(0)
       expect(agent.followup).toHaveBeenCalledTimes(2)
       expect((await test.service.list({ active: true })).items).toEqual([])
@@ -87,7 +88,7 @@ describe('shared Schedule management', () => {
     test.resolve.mockResolvedValue({ agent })
     await test.service.create({ prompt: 'Stopped', title: 'Stopped', timing: { kind: 'after', after_seconds: 1 }, target: { kind: 'session', sessionId: agent.session.id } }, agent.session.id)
     await test.fiber.dispose()
-    await test.ctx.plugin({
+    await test.ctx.use({
       apply(ctx: typeof test.ctx) {
         ctx.provide('sessionController', { resolveAgent: test.resolve } as never)
       },
@@ -147,12 +148,12 @@ describe('shared Schedule management', () => {
       'workspace/session-activity', { sessionId: brandString<SessionId>('archive-cold') }, () => Promise.resolve([]),
     )).toEqual([])
     // A stop request deletes the armed rows, so a second one has nothing left to stop.
-    await ctx.parallel('workspace/session-stop', { sessionId })
+    await ctx.parallel('workspace/session-stop', { sessionIds: [sessionId] })
     expect(await service.catalog()).toEqual([])
     await vi.advanceTimersByTimeAsync(3_600_000)
     expect(resolve).not.toHaveBeenCalled()
     expect(createSession).not.toHaveBeenCalled()
-    await ctx.parallel('workspace/session-stop', { sessionId })
+    await ctx.parallel('workspace/session-stop', { sessionIds: [sessionId] })
     expect(await service.catalog()).toEqual([])
     // Disposal withdraws both listeners with the plugin.
     const armedActivity = listeners('workspace/session-activity')
@@ -187,7 +188,7 @@ describe('shared Schedule management', () => {
     const sessionId = brandString<SessionId>('stop-while-creating')
     const creating = service.create({ prompt: 'check the build', title: 'Check the build', timing: { kind: 'after', after_seconds: 60 }, target: { kind: 'session', sessionId: sessionId } }, sessionId)
     await entered.promise
-    const stopping = ctx.parallel('workspace/session-stop', { sessionId })
+    const stopping = ctx.parallel('workspace/session-stop', { sessionIds: [sessionId] })
     let settled = false
     void stopping.then(() => { settled = true })
     await new Promise(resolve => setTimeout(resolve, 25))
@@ -221,7 +222,7 @@ describe('shared Schedule management', () => {
     await service.create({ prompt: 'second', title: 'Second', timing: { kind: 'after', after_seconds: 60 }, target: { kind: 'session', sessionId: sessionId } }, sessionId)
     const changed = vi.fn()
     ctx.on('schedule/changed', changed)
-    const failure = await ctx.parallel('workspace/session-stop', { sessionId })
+    const failure = await ctx.parallel('workspace/session-stop', { sessionIds: [sessionId] })
       .then(() => undefined, (error: unknown) => error)
     expect(failure).toBeInstanceOf(AggregateError)
     expect(batches).toBe(1)
@@ -249,7 +250,7 @@ describe('shared Schedule management', () => {
     await service.create({ prompt: 'first', title: 'First', timing: { kind: 'after', after_seconds: 60 }, target: { kind: 'session', sessionId: sessionId } }, sessionId)
     const changed = vi.fn()
     ctx.on('schedule/changed', changed)
-    const failure = await ctx.parallel('workspace/session-stop', { sessionId })
+    const failure = await ctx.parallel('workspace/session-stop', { sessionIds: [sessionId] })
       .then(() => undefined, (error: unknown) => error)
     // Nothing landed, and a reason that carries no Error must not read as success
     // with the reminder still armed.
@@ -274,7 +275,7 @@ describe('shared Schedule management', () => {
     const sessionId = brandString<SessionId>('stop-one-batch')
     await service.create({ prompt: 'first', title: 'First', timing: { kind: 'after', after_seconds: 60 }, target: { kind: 'session', sessionId } }, sessionId)
     await service.create({ prompt: 'second', title: 'Second', timing: { kind: 'after', after_seconds: 60 }, target: { kind: 'session', sessionId } }, sessionId)
-    await ctx.parallel('workspace/session-stop', { sessionId })
+    await ctx.parallel('workspace/session-stop', { sessionIds: [sessionId] })
     expect(batches).toHaveLength(1)
     expect(batches[0]).toHaveLength(2)
     expect(await service.catalog()).toEqual([])

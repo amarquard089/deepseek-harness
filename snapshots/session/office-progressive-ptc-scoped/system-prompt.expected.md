@@ -385,14 +385,14 @@ tools.subagent: (args: {
 
 Available `run_code` tool `subagent_fork`:
 
-Delegate a task to a subagent that inherits this conversation: a child agent seeded with all completed turns so far (it does not see the current in-flight turn). Use this when the subtask builds on this conversation's context — a follow-up analysis, a review, a continuation — without consuming this conversation's context for the work itself. You receive its result, not its intermediate steps. This tool starts an independently managed subagent and immediately returns its name. If you are still online when it finishes, the runtime automatically delivers its completion notice. The notice includes the final answer unless the child sent you a message just before finishing. Use `send_message` to steer it while running or continue its conversation after it finishes.
+Delegate a task to a subagent that inherits this conversation through the last completed step, including earlier tool results in this turn. Use it for follow-up analysis, review, or other work that needs this context. This tool starts an independently managed subagent and immediately returns its name. If you are still online when it finishes, the runtime automatically delivers its completion notice. The notice includes the final answer unless the child sent you a message just before finishing. Use `send_message` to steer it while running or continue its conversation after it finishes.
 ```ts
 tools.subagent_fork: (args: {
   /** A short (3-5 word) description of the delegated task, for display. Use the language of the user's current request. */
   description: string;
   /** Optional short name for the subagent, unique among the subagents you create: lower-case letters, digits, and hyphens, starting with a letter, at most 32 characters; lead is reserved for the root agent. Omitted names default to agent-1, agent-2, and so on. */
   name?: string;
-  /** The task for the subagent. It already sees this conversation's completed turns, so build on them freely and state only what is new. */
+  /** The task for the subagent. Include any new instructions or context from the current step that it needs. */
   prompt: string;
 }) => Promise<{
   kind: "activation";
@@ -496,11 +496,25 @@ tools.web_fetch: (args: {
 
 Available `run_code` tool `web_search`:
 
-Search the web for current information. Returns an optional summary answer and a list of source URLs.
+Search the web for current information or images. Returns an optional summary answer and a list of source URLs.
 ```ts
 tools.web_search: (args: {
-  /** 1–10 search queries; their results are merged. */
-  queries: string[];
+  /** 1–10 search queries; their results are merged. Required unless image is set. A search by an existing image takes at most one query, which narrows the match. */
+  queries?: string[];
+  /** What to return: web pages (default) or images with their source pages. */
+  type?: "web" | "image";
+  /** An existing image to search by: finds the pages it appears on and similar images. Omit it to find images from a text description; set type to "image" for that. */
+  image?: {
+    /** An http(s) image URL, or an image in this conversation: its sha256 id or the read-only path shown with it. */
+    source: string;
+    /** Search with only this part of the image. Bounds are fractions of the image width and height, from 0 at the left and top edges to 1 at the right and bottom edges; an omitted bound keeps that edge. */
+    region?: {
+      x_min?: number;
+      y_min?: number;
+      x_max?: number;
+      y_max?: number;
+    };
+  };
 }) => Promise<{
   content?: string;
   sources: {
@@ -509,6 +523,12 @@ tools.web_search: (args: {
     snippet?: string;
     summary?: string;
     publishedAt?: string;
+    image?: {
+      url: string;
+      thumbnailUrl?: string;
+      originUrl?: string;
+      alt?: string;
+    };
   }[];
   truncated: boolean;
 }>
@@ -982,14 +1002,14 @@ tools.subagent: (args: {
 
 Available `run_code` tool `subagent_fork`:
 
-Delegate a task to a subagent that inherits this conversation: a child agent seeded with all completed turns so far (it does not see the current in-flight turn). Use this when the subtask builds on this conversation's context — a follow-up analysis, a review, a continuation — without consuming this conversation's context for the work itself. You receive its result, not its intermediate steps. This tool starts an independently managed subagent and immediately returns its name. If you are still online when it finishes, the runtime automatically delivers its completion notice. The notice includes the final answer unless the child sent you a message just before finishing. Use `send_message` to steer it while running or continue its conversation after it finishes.
+Delegate a task to a subagent that inherits this conversation through the last completed step, including earlier tool results in this turn. Use it for follow-up analysis, review, or other work that needs this context. This tool starts an independently managed subagent and immediately returns its name. If you are still online when it finishes, the runtime automatically delivers its completion notice. The notice includes the final answer unless the child sent you a message just before finishing. Use `send_message` to steer it while running or continue its conversation after it finishes.
 ```ts
 tools.subagent_fork: (args: {
   /** A short (3-5 word) description of the delegated task, for display. Use the language of the user's current request. */
   description: string;
   /** Optional short name for the subagent, unique among the subagents you create: lower-case letters, digits, and hyphens, starting with a letter, at most 32 characters; lead is reserved for the root agent. Omitted names default to agent-1, agent-2, and so on. */
   name?: string;
-  /** The task for the subagent. It already sees this conversation's completed turns, so build on them freely and state only what is new. */
+  /** The task for the subagent. Include any new instructions or context from the current step that it needs. */
   prompt: string;
 }) => Promise<{
   kind: "activation";
@@ -1093,11 +1113,25 @@ tools.web_fetch: (args: {
 
 Available `run_code` tool `web_search`:
 
-Search the web for current information. Returns an optional summary answer and a list of source URLs.
+Search the web for current information or images. Returns an optional summary answer and a list of source URLs.
 ```ts
 tools.web_search: (args: {
-  /** 1–10 search queries; their results are merged. */
-  queries: string[];
+  /** 1–10 search queries; their results are merged. Required unless image is set. A search by an existing image takes at most one query, which narrows the match. */
+  queries?: string[];
+  /** What to return: web pages (default) or images with their source pages. */
+  type?: "web" | "image";
+  /** An existing image to search by: finds the pages it appears on and similar images. Omit it to find images from a text description; set type to "image" for that. */
+  image?: {
+    /** An http(s) image URL, or an image in this conversation: its sha256 id or the read-only path shown with it. */
+    source: string;
+    /** Search with only this part of the image. Bounds are fractions of the image width and height, from 0 at the left and top edges to 1 at the right and bottom edges; an omitted bound keeps that edge. */
+    region?: {
+      x_min?: number;
+      y_min?: number;
+      x_max?: number;
+      y_max?: number;
+    };
+  };
 }) => Promise<{
   content?: string;
   sources: {
@@ -1106,6 +1140,12 @@ tools.web_search: (args: {
     snippet?: string;
     summary?: string;
     publishedAt?: string;
+    image?: {
+      url: string;
+      thumbnailUrl?: string;
+      originUrl?: string;
+      alt?: string;
+    };
   }[];
   truncated: boolean;
 }>

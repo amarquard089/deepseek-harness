@@ -46,10 +46,10 @@ export const remoteDefaultResponses: RemoteTable = {
     // ui-settings-account refreshes details after a stored-grant snapshot.
     'account/getProfile': ok(null),
     'account/getBalance': ok(null),
-    // ui-settings-account bonus notice read and acknowledgement at signing in.
-    'account/getNotifications': ok(null),
-    'account/getNotificationContent': ok(null),
-    'account/reportNotificationEvent': ok(true),
+    // ui-account-notifications notice read and acknowledgement at signing in.
+    'accountNotifications/getNotifications': ok(null),
+    'accountNotifications/getNotificationContent': ok(null),
+    'accountNotifications/reportNotificationEvent': ok(true),
     // cua reads which native Computer Use providers the Host enabled, on every Host and connection.
     'pluginInventory/list': ok({ entries: [] }),
   },
@@ -68,7 +68,8 @@ export const remoteDefaultResponses: RemoteTable = {
     'account/watch': openStream([{ type: 'snapshot', state: { status: 'signed-out', attempt: null, links: { usageUrl: 'https://platform.deepseek.com/usage', topUpUrl: 'https://platform.deepseek.com/top_up' } } }]),
     // api-workspace-controller client `apply`: the follow stream's opening baseline, then open.
     'workspace/follow': openStream([{
-      type: 'baseline', value: { items: [], environments: [], archivedSessionIds: [], pinnedSessionIds: [] },
+      type: 'baseline',
+      value: { items: [], environments: [], archivedSessionIds: [], pinnedSessionIds: [], capabilities: { sessionDelete: true } },
     }]),
     // api-remote-access client `mountAccess`: the owner's access snapshot, then open.
     'remoteAccess/follow': openStream([{ type: 'baseline', owner: true }]),

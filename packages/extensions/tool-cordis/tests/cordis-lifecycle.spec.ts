@@ -1,6 +1,6 @@
 /* oxlint-disable typescript/no-unsafe-assignment -- Vitest asymmetric matchers are typed as any. */
 
-import { Context, CordisError, FiberState, type Fiber } from '@deepseek-ai/cordis'
+import { Context, FiberError, FiberState, type Fiber } from '@deepseek-ai/cordis'
 import { describe, expect, it } from 'vitest'
 
 /**
@@ -110,33 +110,35 @@ describe('Cordis effect ownership', () => {
     }, 'restart-cleanup')
 
     await ctx.fiber.restart()
-    expect(registrationError).toBeInstanceOf(CordisError)
-    expect((registrationError as CordisError).code).toBe('INACTIVE_EFFECT')
+    expect(registrationError).toBeInstanceOf(FiberError)
+    expect((registrationError as FiberError).code).toBe('NOT_LIVE')
     expect(ctx.fiber.state).toBe(FiberState.ACTIVE)
     expect(ctx.fiber.getEffects()).toEqual([])
   })
 
-  it('keeps effect registration legal while child fibers are PENDING and LOADING', async () => {
+  it('rejects effects on a PENDING child and accepts them while LOADING', async () => {
     const ctx = new Context()
-    let pendingCleanup = false
+    let pendingObserved = false
     let loadingCleanup = false
 
     ctx.on('internal/plugin', (fiber) => {
-      if (fiber.name !== 'state-probe' || fiber.uid === null) return
+      if (fiber.name !== 'state-probe' || fiber.isDisposed) return
       expect(fiber.state).toBe(FiberState.PENDING)
-      fiber.ctx.effect(() => () => { pendingCleanup = true }, 'pending-effect')
+      expect(() => fiber.ctx.effect(() => () => {}, 'pending-effect')).toThrow(expect.objectContaining({ code: 'NOT_LIVE' }))
+      pendingObserved = true
     })
 
-    const fiber = await ctx.plugin({
+    const fiber = ctx.use({
       name: 'state-probe',
       apply(inner) {
         expect(inner.fiber.state).toBe(FiberState.LOADING)
         inner.effect(() => () => { loadingCleanup = true }, 'loading-effect')
       },
     })
+    await fiber
     await fiber.dispose()
 
-    expect(pendingCleanup).toBe(true)
+    expect(pendingObserved).toBe(true)
     expect(loadingCleanup).toBe(true)
   })
 
@@ -146,16 +148,17 @@ describe('Cordis effect ownership', () => {
     let applyCalls = 0
 
     ctx.on('internal/plugin', (fiber) => {
-      if (fiber.name !== 'loader-shaped' || fiber.uid === null) return
+      if (fiber.name !== 'loader-shaped' || fiber.isDisposed) return
       fiber.inject['lateInject'] = {}
     })
 
-    const fiber = await ctx.plugin({
+    const fiber = ctx.use({
       name: 'loader-shaped',
       apply() {
         applyCalls += 1
       },
     })
+    await fiber
 
     expect(applyCalls).toBe(1)
     expect(fiber.state).toBe(FiberState.ACTIVE)
@@ -170,10 +173,10 @@ describe('Cordis child publication ownership', () => {
       if (fiber.name === plugin.name) throw new Error('publication failed')
     })
 
-    expect(() => { ctx.plugin(plugin) }).toThrow(expect.objectContaining({
+    expect(() => { ctx.use(plugin) }).toThrow(expect.objectContaining({
       errors: expect.arrayContaining([expect.objectContaining({ message: expect.stringContaining('publication failed') })]),
     }))
-    expect(ctx.registry.has(plugin)).toBe(false)
+    expect(ctx[Context.components].has(plugin)).toBe(false)
   })
 
   it('contains teardown notification failures so ownership cleanup and peers complete', async () => {
@@ -182,20 +185,21 @@ describe('Cordis child publication ownership', () => {
     ctx.logger.error = ((error: unknown) => { errors.push(error) }) as typeof ctx.logger.error
     const observed: string[] = []
     ctx.on('internal/plugin', (fiber) => {
-      if (fiber.name === 'contained-teardown' && fiber.uid === null) {
+      if (fiber.name === 'contained-teardown' && fiber.isDisposed) {
         throw new Error('broken teardown observer')
       }
     })
     ctx.on('internal/plugin', (fiber) => {
-      if (fiber.name === 'contained-teardown' && fiber.uid === null) observed.push('disposed')
+      if (fiber.name === 'contained-teardown' && fiber.isDisposed) observed.push('disposed')
     })
-    const child = await ctx.plugin({ name: 'contained-teardown', apply() {} })
+    const child = ctx.use({ name: 'contained-teardown', apply() {} })
+    await child
 
     await expect(child.dispose()).resolves.toBeUndefined()
     expect(observed).toEqual(['disposed'])
     expect(errors).toHaveLength(1)
     expect(errors[0]).toEqual(expect.objectContaining({ message: 'broken teardown observer' }))
-    expect(child.uid).toBeNull()
+    expect(child.isDisposed).toBe(true)
   })
 
   it('makes a LOADING parent join child cleanup started before its unload snapshot', async () => {
@@ -207,8 +211,8 @@ describe('Cordis child publication ownership', () => {
     let childDisposal!: Promise<void>
     let childFiber!: Fiber
 
-    ctx.on('internal/plugin', (fiber) => {
-      if (fiber.name !== 'loading-child' || fiber.uid === null) return
+    ctx.on('internal/status', (fiber) => {
+      if (fiber.name !== 'loading-child' || fiber.state !== FiberState.LOADING) return
       childFiber = fiber
       fiber.ctx.effect(() => async () => {
         cleanupStarted.resolve(undefined)
@@ -218,11 +222,11 @@ describe('Cordis child publication ownership', () => {
       childDisposal = Promise.resolve(fiber.dispose())
     })
 
-    const ownerMount = ctx.plugin({
+    const ownerMount = ctx.use({
       name: 'loading-owner',
       apply(inner) {
         ownerFiber = inner.fiber
-        inner.plugin({ name: 'loading-child', apply() {} })
+        inner.use({ name: 'loading-child', apply() {} })
       },
     })
 
@@ -233,59 +237,42 @@ describe('Cordis child publication ownership', () => {
     expect(ownerSettled).toBe(false)
 
     cleanupGate.resolve(undefined)
-    await Promise.all([ownerDisposal, childDisposal, ownerMount])
-    expect(childFiber.uid).toBeNull()
-    expect(ownerFiber.uid).toBeNull()
+    await Promise.all([ownerDisposal, childDisposal])
+    expect(await ownerMount.settle()).toMatchObject({ state: FiberState.DISPOSED })
+    expect(childFiber.isDisposed).toBe(true)
+    expect(ownerFiber.isDisposed).toBe(true)
   })
 
-  it('lets parent disposal during internal/plugin await the unpublished child to quiescence', async () => {
+  it('disposes an unpublished child without activating it when its parent stops during internal/plugin', async () => {
     const ctx = new Context()
     let ownerCtx!: Context
-    const owner = await ctx.plugin({
+    const owner = ctx.use({
       name: 'owner',
       apply(inner) {
         ownerCtx = inner
       },
     })
+    await owner
 
-    const cleanupGate = Promise.withResolvers<undefined>()
-    const cleanupStarted = Promise.withResolvers<undefined>()
-    let cleanupFinished = false
     let childApplyCalls = 0
     let parentDisposal!: Promise<void>
 
     ctx.on('internal/plugin', (fiber) => {
-      if (fiber.name !== 'child' || fiber.uid === null) return
+      if (fiber.name !== 'child' || fiber.isDisposed) return
       expect(fiber.state).toBe(FiberState.PENDING)
-      fiber.ctx.effect(() => async () => {
-        cleanupStarted.resolve(undefined)
-        await cleanupGate.promise
-        cleanupFinished = true
-      }, 'pending-child-cleanup')
-    })
-    ctx.on('internal/plugin', (fiber) => {
-      if (fiber.name !== 'child' || fiber.uid === null) return
       parentDisposal = owner.dispose()
     })
 
-    const child = ownerCtx.plugin({
+    const child = ownerCtx.use({
       name: 'child',
       apply() {
         childApplyCalls += 1
       },
     })
 
-    await cleanupStarted.promise
-    let settled = false
-    void parentDisposal.then(() => { settled = true })
-    await Promise.resolve()
-    expect(settled).toBe(false)
-
-    cleanupGate.resolve(undefined)
     await parentDisposal
-    expect(cleanupFinished).toBe(true)
     expect(childApplyCalls).toBe(0)
-    expect(child.uid).toBeNull()
+    expect(child.isDisposed).toBe(true)
     expect(child.state).toBe(FiberState.DISPOSED)
   })
 })

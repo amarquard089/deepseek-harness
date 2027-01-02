@@ -7,10 +7,14 @@ name: Node Addon System
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - '.github/workflows/node-addon-system.yml'
       - '.github/workflows/node-addon-system-release.yml'
       - 'native/system/**'
+      - 'scripts/ci-node-*.mjs'
+      - 'scripts/ci-results/*.mjs'
+      - 'scripts/ci-results/*.py'
       # `pnpm build:ts` and `pnpm typecheck` start the compiler with the `tsc-compat` command of this entry.
       - 'scripts/typescript-compiler.ts'
       - 'scripts/tsc-compat/**'
@@ -23,6 +27,9 @@ on:
       - '.github/workflows/node-addon-system.yml'
       - '.github/workflows/node-addon-system-release.yml'
       - 'native/system/**'
+      - 'scripts/ci-node-*.mjs'
+      - 'scripts/ci-results/*.mjs'
+      - 'scripts/ci-results/*.py'
       # `pnpm build:ts` and `pnpm typecheck` start the compiler with the `tsc-compat` command of this entry.
       - 'scripts/typescript-compiler.ts'
       - 'scripts/tsc-compat/**'
@@ -39,11 +46,13 @@ permissions:
   contents: read
 
 env:
+  # Resolved against RUNNER_TEMP by scripts/ci-results/results.mjs.
+  DSH_CI_RESULTS_DIR: ci-results
   # CI runs must never report to the production telemetry endpoint baked
   # into apps/cli/cordis.yml (AppCLIEntry disables the row when set).
   DSH_TELEMETRY_DISABLED: '1'
-  # Experimental TypeScript compiler switch (docs/development.md#typescript-project-layout).
-  DSH_EXPERIMENTAL_TYPESCRIPT_COMPILER: ${{ vars.DSH_EXPERIMENTAL_TYPESCRIPT_COMPILER }}
+  # Legacy TypeScript 6 compiler switch (docs/development.md#typescript-project-layout).
+  DSH_LEGACY_TYPESCRIPT_COMPILER: ${{ vars.DSH_LEGACY_TYPESCRIPT_COMPILER }}
 
 defaults:
   run:
@@ -59,7 +68,13 @@ jobs:
       - uses: actions/checkout@v7.0.1
 
       - id: matrix
-        run: echo "ci=$(node ./scripts/github-matrix.mjs ci)" >> "$GITHUB_OUTPUT"
+        env:
+          MATRIX_TARGET: >-
+            ${{ github.event_name == 'pull_request' && github.event.pull_request.draft
+                && github.run_attempt == 1 && 'ci-draft' || 'ci' }}
+        run: |
+          ci=$(node ./scripts/github-matrix.mjs "$MATRIX_TARGET")
+          echo "ci=$ci" >> "$GITHUB_OUTPUT"
 
   native:
     name: ${{ matrix.platform }}
@@ -140,7 +155,7 @@ jobs:
           node-version: 20
 
       - name: Test the same binaries on Node 20
-        run: node --test ./test/flock.test.js ./test/package-matrix.test.js
+        run: node ../../scripts/ci-results/node-test.mjs ./test/flock.test.js ./test/package-matrix.test.js
 
       - name: Test the same musl addon on Node 20 without a compiler
         if: runner.os == 'Linux'
@@ -154,7 +169,7 @@ jobs:
           node-version: 22
 
       - name: Test the same binaries on Node 22
-        run: node --test ./test/flock.test.js ./test/package-matrix.test.js
+        run: node ../../scripts/ci-results/node-test.mjs ./test/flock.test.js ./test/package-matrix.test.js
 
       - name: Test the same musl addon on Node 22 without a compiler
         if: runner.os == 'Linux'
@@ -168,7 +183,7 @@ jobs:
           node-version: 26
 
       - name: Test the same binaries on Node 26
-        run: node --test ./test/flock.test.js ./test/package-matrix.test.js
+        run: node ../../scripts/ci-results/node-test.mjs ./test/flock.test.js ./test/package-matrix.test.js
 
       - name: Test the same musl addon on Node 26 without a compiler
         if: runner.os == 'Linux'
@@ -176,3 +191,10 @@ jobs:
           docker run --rm -v "$PWD:$PWD" -w "$PWD"
           node:26-alpine
           node --test ./test/flock.test.js ./test/package-matrix.test.js
+
+      - name: Upload CI results
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        uses: ./.github/actions/ci-results
+        with:
+          job-index: ${{ strategy.job-index || 0 }}

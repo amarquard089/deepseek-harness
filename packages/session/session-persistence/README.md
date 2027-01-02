@@ -33,6 +33,8 @@ Shipped profiles use the [JSONL](../session-persistence-jsonl/README.md) backend
 
 ### What the service provides
 
+A backend backed by a durable location exposes a `persistenceId` that identifies both the backend kind and its resolved storage location across instances and restarts. Derived caches use it to isolate their per-store cache files. It is not a revision: restoring or editing history can change the data without changing `persistenceId`. Revisions from `stat` and `list` compare across instances and restarts of the store a `persistenceId` names; without one, they compare only within one service instance. Ephemeral or in-memory backends omit it (`undefined`).
+
 With a backend mounted, five service methods address stored sessions:
 
 ```text
@@ -60,7 +62,7 @@ Deletion is optional: `capabilities().delete` reports whether a backend can dele
 
 ### The live write path and shutdown drain
 
-The backend owns the live write path: it installs the session listeners once and routes every published session's events by id to that session's active write handle — `session/event` copies into a bounded internal batching window, `session/flush` is the immediate durability and error-observation barrier, and `session/disposed` runs the final drain and closes the handle. A published session without an active write handle persists nothing. A background write failure retains its events in order, pauses the automatic path, and is logged; the next explicit flush retries and rejects loudly. `close()` itself drains the routed buffer through the still-open storage before releasing ownership, so backend teardown's close sweep keeps application shutdown lossless even though root-fiber disposal runs fibers' disposers concurrently.
+The backend owns the live write path: it installs the session listeners once and routes every published session's events by id to that session's active write handle — `session/event` copies into a bounded internal batching window, `session/flush` is the immediate durability and error-observation barrier, and `session/disposed` runs the final drain and closes the handle. Durable writes, migrations, cold-archive restorations, and deletions are reported in coalesced `session-persistence/flush` batches, drained on `drainFlushed()` and teardown. With no listener, the backend records nothing and keeps no timer. A published session without an active write handle persists nothing. A background write failure retains its events in order, pauses the automatic path, and is logged; the next explicit flush retries and rejects loudly. `close()` itself drains the routed buffer through the still-open storage before releasing ownership, so backend teardown's close sweep keeps application shutdown lossless even though root-fiber disposal runs fibers' disposers concurrently.
 
 ### Resuming and crash recovery
 
@@ -107,7 +109,7 @@ The package is a seam, not a backend framework: it exports the abstract `Session
 
 ### The write path at a glance
 
-Each `session/event` for the writer's session copies into that handle's internal buffer. The first pending event starts a fixed batching window; later events join without resetting its deadline. Expiry drains the pending prefix through the handle's mutation chain; events admitted during a drain coalesce into the next chained batch, in order. `session/flush` cancels the wait and drains through quiescence, then runs `handle.flush()`, so the loop uses it as the ordering and error-observation checkpoint before the next turn. A rejected background drain retains its events and pauses the automatic timer; explicit flush, writer close, or backend teardown retries immediately and rejects loudly. Constructor seed events never emit `session/event`, so a seed appended through the handle before publication is never re-enqueued.
+Each `session/event` for the writer's session copies into that handle's internal buffer. The first pending event starts a fixed batching window; later events join without resetting its deadline. Expiry drains the pending prefix through the handle's mutation chain; events admitted during a drain coalesce into the next chained batch, in order. `session/flush` cancels the wait and drains through quiescence, then runs `handle.flush()`, so the loop uses it as the ordering and error-observation checkpoint before the next turn. When the writer closes during a `session/flush`, the flush settles with the close, which performs the final drain. A rejected background drain retains its events and pauses the automatic timer; explicit flush, writer close, or backend teardown retries immediately and rejects loudly. Constructor seed events never emit `session/event`, so a seed appended through the handle before publication is never re-enqueued.
 
 ### Stored-record validation
 

@@ -9,6 +9,7 @@ import { WorkspaceCommands } from './commands.ts'
 import { DirectoryPickerController } from './directory-picker.ts'
 import { WorkspaceFeed, workspaceView } from './feed.ts'
 import { defaultWorkspaceDirectory, validateDocumentsDirectory } from './default-directory.ts'
+import { validateInstallationDirectory } from './installation-directory.ts'
 import type {
   EnvironmentId,
   EnvironmentResourcesCheckRequest,
@@ -23,6 +24,8 @@ import type {
   WorkspaceCreateRequest,
   WorkspaceCreateValue,
   WorkspaceDeleteRequest,
+  WorkspaceDeleteSessionRequest,
+  WorkspaceDeleteSessionValue,
   WorkspaceDeleteValue,
   WorkspaceFollowFrame,
   WorkspaceId,
@@ -40,10 +43,18 @@ import type {
 export type * from './types.ts'
 export { DirectoryPickerController } from './directory-picker.ts'
 
-/** First-use directory policy for the Host account. */
+/** Workspace directory policy for the Host account. */
 export interface Config {
   /** Override the system Documents directory with a fully qualified path. */
   documentsDirectory?: string
+  /**
+   * Fully qualified Windows path of the directory that an application update replaces as a whole; only the
+   * installed Windows application has one. A request to create a Workspace in it or below it, or to add such a
+   * directory to an environment, is refused as `workspace/installation-directory` until the request accepts that
+   * location; an already registered Workspace still resolves, and a directory an environment already holds
+   * stays. Omitted, no path is refused for this reason.
+   */
+  installationDirectory?: string
   /** Maximum duration of the operating system's Documents lookup. */
   documentsLookupTimeoutMs?: number
 }
@@ -64,6 +75,7 @@ export class WorkspaceController extends TypertRemoteService {
 
   static Config: z<Config, ResolvedConfig> = z.object({
     documentsDirectory: z.string(),
+    installationDirectory: z.string(),
     documentsLookupTimeoutMs: z.natural().min(1).default(10_000),
   })
 
@@ -73,25 +85,28 @@ export class WorkspaceController extends TypertRemoteService {
 
   /**
    * @param ctx - Host context containing the Workspace registry.
-   * @param config - first-use directory policy.
+   * @param config - Workspace directory policy.
    */
   constructor(ctx: Context, config: Config = {}) {
     super(ctx, 'workspaceController', { namespace: 'workspace' })
     ctx.typert.resources.register('workspace', { field: 'workspaceId' })
     this.config = WorkspaceController.Config(config)
     if (this.config.documentsDirectory !== undefined) validateDocumentsDirectory(this.config.documentsDirectory)
-    this.commands = new WorkspaceCommands(ctx)
+    if (this.config.installationDirectory !== undefined) validateInstallationDirectory(this.config.installationDirectory)
+    this.commands = new WorkspaceCommands(ctx, this.config.installationDirectory)
     this.feed = new WorkspaceFeed(ctx)
     // This package is the Loader entry for both Remote owners it hosts: the
     // directory-picking seam is abstract and never an entry itself. The child
     // stays pending until a picking backend is composed, so a host without one
     // registers no picking namespace instead of answering an unservable verb.
-    ctx.plugin(DirectoryPickerController)
+    ctx.use(DirectoryPickerController)
   }
 
   /**
-   * Create or idempotently resolve one Workspace over an existing directory.
-   * @param request - directory path to register.
+   * Create or idempotently resolve one Workspace over an existing directory. A directory inside the configured
+   * installation directory that is not yet a Workspace is refused as `workspace/installation-directory` unless the
+   * request accepts it.
+   * @param request - directory path to register, and whether a location inside the installation directory is accepted.
    * @returns the Workspace and whether this call created it.
    */
   @Remote('create')
@@ -134,8 +149,11 @@ export class WorkspaceController extends TypertRemoteService {
    * only kind. An unknown environment is refused as
    * `workspace/environment-not-found`, and a list that is empty, repeats a
    * directory, or names a new entry that is not an existing directory as
-   * `workspace/environment-resources-invalid`.
-   * @param request - environment identity and the complete new resource list.
+   * `workspace/environment-resources-invalid`. A list that adds a directory
+   * inside the configured installation directory is refused as
+   * `workspace/installation-directory` unless the request accepts it.
+   * @param request - environment identity, the complete new resource list, and whether an added directory inside
+   * the installation directory is accepted.
    * @returns the stored environment after the change.
    */
   @Remote('updateEnvironment')
@@ -150,8 +168,11 @@ export class WorkspaceController extends TypertRemoteService {
    * caller can ask about the list a refused write named. The request names
    * no Workspace, so the Host decides access on the `global` resource. The
    * Host watches no directory: the answer describes the moment of the call.
+   * With an installation directory configured, the answer also names the
+   * checked directories inside it, so a surface can ask the person before it
+   * adds one.
    * @param request - resources to check.
-   * @returns the unavailable ones, in the given order.
+   * @returns the unavailable ones and, with an installation directory, the ones inside it, each in the given order.
    */
   @Remote('checkResources')
   checkResources(request: EnvironmentResourcesCheckRequest): Promise<EnvironmentResourcesCheckValue> {
@@ -223,6 +244,20 @@ export class WorkspaceController extends TypertRemoteService {
   }
 
   /**
+   * Permanently delete one Session together with its subagents and side
+   * conversations; ordinary forks stay. Refusals and failures use
+   * `session/not-found`, `gateway/bad-request` (a subagent),
+   * `session/delete-unsupported`, `workspace/session-delete-busy` (a member
+   * is still held), and `workspace/session-delete-failed`.
+   * @param request - Session identity to delete.
+   * @returns the deleted Session ids, the requested Session first.
+   */
+  @Remote('deleteSession')
+  deleteSession(request: WorkspaceDeleteSessionRequest): Promise<WorkspaceDeleteSessionValue> {
+    return this.commands.deleteSession(request)
+  }
+
+  /**
    * Surface one known unarchived Session ahead of unpinned Sessions.
    * @param request - Session identity to pin.
    * @returns the complete resulting pin set, most recently pinned first.
@@ -284,6 +319,7 @@ export class WorkspaceController extends TypertRemoteService {
         environments: value.environments.filter(environment => environmentDelivered(environment.environmentId)),
         archivedSessionIds: sessions(value.archivedSessionIds),
         pinnedSessionIds: sessions(value.pinnedSessionIds),
+        capabilities: value.capabilities,
       }
     }
     for await (const frame of this.feed.follow(signal)) {

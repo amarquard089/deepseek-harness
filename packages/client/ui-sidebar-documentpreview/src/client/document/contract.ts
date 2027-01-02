@@ -1,6 +1,7 @@
 /** Document renderer slot: the owner supplies shared file state, renderers own their presentation. */
 import type { PropsRuntime, SlotHookFactory } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { UseSidebarRightTabInfo } from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
+import type { CodeViewerEditState } from '@deepseek-ai/dsh-client-ui-code-viewer/client'
 
 /** One loaded text window, retaining source line positions. */
 export interface DocumentTextPage {
@@ -11,11 +12,11 @@ export interface DocumentTextPage {
 
 /**
  * Ordinary file contents, or a request for the selected renderer to load its content.
- * Byte arrays are transient UI input, never persisted layout or Session data.
+ * Blobs are transient UI input, never persisted layout or Session data.
  */
 export type DocumentContent =
   | { readonly kind: 'text'; readonly text: string; readonly pages: readonly DocumentTextPage[]; readonly eof: boolean }
-  | { readonly kind: 'bytes'; readonly data: Uint8Array<ArrayBuffer> }
+  | { readonly kind: 'bytes'; readonly data: Blob }
   | {
     readonly kind: 'renderer'
     /** Changes on reload or implementation replacement; retained contents belong to one revision. */
@@ -27,6 +28,9 @@ export type DocumentContent =
     /** Cancel the current load and start a new revision. */
     readonly reload: () => void
   }
+
+/** Edit state and callbacks of the document owner; the code body passes them on to the code viewer. */
+export type DocumentEditController = CodeViewerEditState
 
 /** Content and viewing inputs shared by document bodies and nested PDF presentation. */
 export interface DocumentBodyOwner {
@@ -40,6 +44,8 @@ export interface DocumentBodyOwner {
   readonly content: DocumentContent
   /** The document toolbar's current wrapping preference. */
   readonly wrap: boolean
+  /** Present for text, which the user may edit; a body without an editor ignores it. */
+  readonly edit?: DocumentEditController | undefined
   /**
    * Report a renderer-owned scrollport; passing `null` restores the shared body.
    * @param scrollport - scrolling element, or null on unmount.
@@ -54,6 +60,8 @@ export interface DocumentScrollNavigation {
   readonly revealLine: (line: number) => void
   /** Restore a vertical offset in pixels after the renderer measures its layout. */
   readonly restoreScroll: (top: number) => void
+  /** Save the text being edited through the edit controller, whatever the disk holds; absent without an editor. */
+  readonly save?: () => void
 }
 
 declare module '@deepseek-ai/dsh-client-ui-slots/client' {
@@ -80,6 +88,8 @@ declare module '@deepseek-ai/dsh-client-ui-slots/client' {
       owner: {
         /** Absolute path in the file's execution environment; native actions must verify a Host mapping. */
         readonly absolutePath: string
+        /** Non-local execution host identifier; absent for the local filesystem. */
+        readonly hostId?: string
       }
     }
     /**
@@ -92,6 +102,8 @@ declare module '@deepseek-ai/dsh-client-ui-slots/client' {
       owner: {
         /** Absolute path in the file's execution environment; native actions must verify a Host mapping. */
         readonly absolutePath: string
+        /** Non-local execution host identifier; absent for the local filesystem. */
+        readonly hostId?: string
       }
     }
     /** Renderer-specific controls before the document toolbar's reload button. */

@@ -46,6 +46,19 @@ describe('MarkdownBody', () => {
     expect(view.getByText('relative').tagName).toBe('SPAN')
   })
 
+  it('switches image hosts with the document address even when its path stays the same', () => {
+    const documentProps = props(content(['![figure](images/a.png?v=1)'], true), undefined, '/work/notes.md')
+    const view = render(<MarkdownBody {...documentProps} />)
+    const query = () => new URL(view.getByAltText('figure').getAttribute('src')!).searchParams
+    expect(query().has('host')).toBe(false)
+    view.rerender(<MarkdownBody {...documentProps} resourceAddress="dsh-resource://file/session/markdown/notes.md?host=build" />)
+    expect(query().get('path')).toBe('/work/images/a.png')
+    expect(query().get('sessionId')).toBe('markdown')
+    expect(query().get('host')).toBe('build')
+    view.rerender(<MarkdownBody {...documentProps} resourceAddress="dsh-resource://file/absolute/work/notes.md" />)
+    expect([...query().keys()]).toEqual(['path', 'load'])
+  })
+
   it('resolves reference images at EOF and updates their directory when metadata changes', () => {
     const first = '![figure][image]'
     const second = '\n[image]: images/a.png'
@@ -187,7 +200,7 @@ describe('MarkdownBody', () => {
   it('renders empty text and leaves non-text deliveries to their selected implementation', () => {
     const view = render(<MarkdownBody {...props({ kind: 'text', text: '', pages: [], eof: true })} />)
     expect(view.container.querySelector('[data-document-markdown]')?.textContent).toBe('')
-    view.rerender(<MarkdownBody {...props({ kind: 'bytes', data: new TextEncoder().encode('text') })} />)
+    view.rerender(<MarkdownBody {...props({ kind: 'bytes', data: new Blob(['text']) })} />)
     expect(view.container.childElementCount).toBe(0)
   })
 })

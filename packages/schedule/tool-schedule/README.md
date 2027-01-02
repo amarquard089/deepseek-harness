@@ -25,7 +25,7 @@ Use `dsh-tool-schedule` to let an agent create, list, view, update, and delete H
 <a id="use-this-package"></a>
 ## Use this package
 
-Add the row below to a preset's plugin list when that preset's agents should manage scheduled tasks. The shipped Web `standard`, `cordis`, and `ptc` presets mount it; `minimal` does not.
+Add the row below to a preset's plugin list when that preset's agents should manage scheduled tasks. The shipped Web `ptc` and `standard` presets mount it; `minimal` does not.
 
 ### When to choose it
 
@@ -114,7 +114,7 @@ The generated [`schedule_create`, `schedule_list`, `schedule_view`, and `schedul
 
 #### Token effect
 
-A fixed schema cost on every request from an Agent whose preset mounts the package. Agents under a preset that omits the row pay nothing.
+Native requests include each visible tool schema. When any Schedule binding is visible, the PTC SDK declares `SdkScheduledTask` once for all seven timing variants. The list page uses `SdkScheduledTask[]` for `items`. Each signature keeps its own error results. With no visible Schedule bindings, the SDK omits the task type.
 
 #### KV Cache effect
 

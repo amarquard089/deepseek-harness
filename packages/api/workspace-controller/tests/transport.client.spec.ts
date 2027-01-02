@@ -17,6 +17,7 @@ import {
   WorkspaceController,
   WorkspaceCreateError,
   type WorkspaceFollowSink,
+  WorkspaceSessionDeleteError,
 } from '../src/client/index.ts'
 import type { EnvironmentId, WorkspaceFollowFrame, WorkspaceId } from '../src/types.ts'
 import { FOLLOW, baseline, environment, err, followGenerations, workspace, workspaceWorld } from './remote/workspace.client.ts'
@@ -415,6 +416,7 @@ describe('WorkspaceController', () => {
     expect(mock.log.requests('workspace/archiveAllSessions')).toEqual([{ workspaceId: 'one' }])
     await expect(controller.pinSession(sid('session'))).resolves.toBeUndefined()
     await expect(controller.unpinSession(sid('session'))).resolves.toBeUndefined()
+    await expect(controller.deleteSession(sid('session'))).resolves.toEqual(['session'])
     await expect(controller.delete(wid('one'))).resolves.toBeUndefined()
     // Each command crosses the wire as one positional request object.
     expect(mock.log.requests('workspace/create')).toEqual([{ path: '/work/created' }])
@@ -426,6 +428,7 @@ describe('WorkspaceController', () => {
     expect(mock.log.requests('workspace/unarchiveSession')).toEqual([{ sessionId: 'session' }])
     expect(mock.log.requests('workspace/pinSession')).toEqual([{ sessionId: 'session' }])
     expect(mock.log.requests('workspace/unpinSession')).toEqual([{ sessionId: 'session' }])
+    expect(mock.log.requests('workspace/deleteSession')).toEqual([{ sessionId: 'session' }])
     expect(mock.log.requests('workspace/delete')).toEqual([{ workspaceId: 'one' }])
   })
 
@@ -486,6 +489,34 @@ describe('WorkspaceController', () => {
     await expect(controller.checkResources(dirs('/work/gone'))).resolves.toBe(false)
     expect([...controller.unavailableDirectories.getSnapshot()]).toEqual(['/work/gone'])
     unsubscribe()
+  })
+
+  it('sends an accepted installation directory with the list, and asks the Host whether one folder is inside it', async ({ mock, start }) => {
+    const { remote, client } = await gatewayClient(mock, start)
+    const controller = new WorkspaceController(client.ctx, new ClientWorkspaceModel(remote.workspace))
+    const resources = dirs('/work/kept', '/installed/data')
+    mock.remote.workspace.updateEnvironment.mockResolvedValue({ ok: true, value: { environment: environment('kept', { resources }) } })
+    await controller.updateEnvironment(eid('kept'), resources, { acceptInstallationDirectory: true })
+    await controller.updateEnvironment(eid('kept'), resources, {})
+    expect(mock.log.requests('workspace/updateEnvironment')).toEqual([
+      { environmentId: 'kept', resources, acceptInstallationDirectory: true },
+      { environmentId: 'kept', resources },
+    ])
+
+    mock.remote.workspace.checkResources.mockResolvedValueOnce({
+      ok: true, value: { unavailable: dirs('/installed/data'), insideInstallationDirectory: dirs('/installed/data') },
+    })
+    await expect(controller.insideInstallationDirectory('/installed/data')).resolves.toBe(true)
+    expect(mock.log.requests('workspace/checkResources')).toEqual([{ resources: dirs('/installed/data') }])
+    // The same check records the folder's availability.
+    expect([...controller.unavailableDirectories.getSnapshot()]).toEqual(['/installed/data'])
+    // Outside it, on a Host without an installation directory, and without an answer, the folder is not inside.
+    mock.remote.workspace.checkResources.mockResolvedValueOnce({ ok: true, value: { unavailable: [], insideInstallationDirectory: [] } })
+    await expect(controller.insideInstallationDirectory('/work/kept')).resolves.toBe(false)
+    mock.remote.workspace.checkResources.mockResolvedValueOnce({ ok: true, value: { unavailable: [] } })
+    await expect(controller.insideInstallationDirectory('/installed/data')).resolves.toBe(false)
+    mock.remote.workspace.checkResources.mockResolvedValueOnce(err(new RemoteError('gateway/internal', 'wire down', {})))
+    await expect(controller.insideInstallationDirectory('/installed/data')).resolves.toBe(false)
   })
 
   it('maps a refused resource replacement to the command facade error', async ({ mock, start }) => {
@@ -564,6 +595,15 @@ describe('WorkspaceController', () => {
     mock.remote.workspace.unpinSession.mockResolvedValueOnce(err(missingSession))
     await expect(controller.unpinSession(sid('session')))
       .rejects.toThrow('workspace session unpin failed: session/not-found: missing session')
+    const unsupported = new RemoteError('session/delete-unsupported', 'closed backend', { sessionId: sid('session') })
+    mock.remote.workspace.deleteSession.mockResolvedValueOnce(err(unsupported))
+    const deleteUnsupported = controller.deleteSession(sid('session'))
+    await expect(deleteUnsupported).rejects.toBeInstanceOf(WorkspaceSessionDeleteError)
+    await expect(deleteUnsupported).rejects.toMatchObject({
+      name: 'WorkspaceSessionDeleteError',
+      message: 'workspace session delete failed: session/delete-unsupported: closed backend',
+      rpcError: { code: 'session/delete-unsupported', details: { sessionId: 'session' } },
+    })
     mock.remote.workspace.insertSessionBefore.mockResolvedValueOnce(err(new RemoteError(
       'workspace/move-invalid', 'invalid move', { workspaceId: wid('missing'), sessionId: sid('session') },
     )))

@@ -1,10 +1,12 @@
 /** Inline text and reference presentation; business rules supply resolved JSON data and actions. */
-import type { HTMLAttributes } from 'react'
-import type { ReactNode } from 'react'
+import { createContext, useContext, type HTMLAttributes, type ReactNode } from 'react'
 import clsx from 'clsx'
 import { ReferenceIconRegular, type ReferenceIconKind } from './ReferenceIcon.tsx'
 import css from './user-text.module.css'
 import markdownCss from './markdown/MarkdownText.module.css'
+
+/** Fitted bubbles preserve whitespace in plain text and reference labels rendered through slots. */
+export const UserTextFormat = createContext<(text: string) => ReactNode>(text => text)
 
 /** Plain text follows the wrapping and typography of its host. */
 export interface UserTextRunProps {
@@ -17,12 +19,15 @@ export interface UserTextRunProps {
  * @returns one inline run without Markdown or reference recognition.
  */
 export function UserTextRun({ text }: UserTextRunProps): ReactNode {
-  return <span className={css.plainRun}>{text}</span>
+  const format = useContext(UserTextFormat)
+  return <span className={css.plainRun}>{format(text)}</span>
 }
 
 /** Presentation selected by a reference renderer, independent of its matching grammar. */
 export interface ReferenceChipProps {
   readonly appearance: ReferenceIconKind | 'skill' | 'command'
+  /** Decorative icon supplied by the reference owner, in the surrounding text's size. */
+  readonly renderIcon?: (props: { size: number; className: string | undefined }) => ReactNode
   /** Explicit object-menu gesture bindings; absent for display-only references. */
   readonly contextMenuProps?: Pick<HTMLAttributes<HTMLElement>, 'onContextMenu' | 'onKeyDown' | 'tabIndex'>
   readonly label: string
@@ -38,12 +43,14 @@ export interface ReferenceChipProps {
  * @returns an inline label, or a keyboard-accessible button when activation is supplied.
  */
 export function ReferenceChip({
-  appearance, label, title, onActivate, contextMenuProps,
+  appearance, label, title, onActivate, contextMenuProps, renderIcon,
 }: ReferenceChipProps): ReactNode {
+  const format = useContext(UserTextFormat)
   const slash = appearance === 'skill' || appearance === 'command'
   const contents = <>
-    {!slash && <ReferenceIconRegular kind={appearance} size={16} className={css.refIcon} />}
-    {label}
+    {!slash && (renderIcon?.({ size: 16, className: css.refIcon })
+      ?? <ReferenceIconRegular kind={appearance} size={16} className={css.refIcon} />)}
+    {format(label)}
   </>
   const className = clsx(css.refChip, slash && css.slashChip)
   return onActivate === undefined

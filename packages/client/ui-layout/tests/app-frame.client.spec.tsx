@@ -84,7 +84,8 @@ function mountFrame(windowWidth = frameWidth, content?: AppFrameProps['renderSlo
     projectionsBySession: {},
   })
   const workspaceState: WorkspaceSnapshot = {
-    items: [], archivedSessionIds: [], pinnedSessionIds: [], state: 'idle', phase: 'ready', error: null,
+    items: [], archivedSessionIds: [], pinnedSessionIds: [],
+    deletingSessionIds: [], capabilities: { sessionDelete: false }, state: 'idle', phase: 'ready', error: null,
     ...(workspacesReady ? {} : { state: 'loading' as const, phase: 'pending' as const }),
   }
   const useStore = bindSnapshotSelector(instance)
@@ -250,6 +251,30 @@ describe('AppFrame', () => {
     const { getByTestId } = mountFrame()
     expect(getByTestId('main-content').getAttribute('data-entry-key')).toBe('conversation')
     expect(getByTestId('rightbar-content')).toBeTruthy()
+  })
+
+  it('publishes Windows menu clearance only during collapse and sidebar width only to the right column', () => {
+    const root = document.documentElement
+    root.setAttribute('data-windows-titlebar', '')
+    try {
+      const { frame, instance, unmount } = mountFrame()
+      const right = frame.querySelector<HTMLElement>('[data-rightbar-col]')!
+      const width = '--dsh-windows-sidebar-width'
+      const collapsed = () => root.hasAttribute('data-windows-sidebar-collapsed')
+      expect(frame.style.getPropertyValue(width)).toBe('')
+      expect(right.style.getPropertyValue(width)).toBe('280px')
+      expect(collapsed()).toBe(false)
+      act(() => { instance.actions.toggleSidebar() })
+      expect(right.style.getPropertyValue(width)).toBe('0px')
+      expect(collapsed()).toBe(true)
+      act(() => { instance.actions.toggleSidebar() })
+      expect(collapsed()).toBe(false)
+      act(() => { instance.actions.toggleSidebar() })
+      unmount()
+      expect(collapsed()).toBe(false)
+    } finally {
+      root.removeAttribute('data-windows-titlebar')
+    }
   })
 
   it.each([1920, 390])('keeps Windows caption controls mounted at %ipx with a zero-width collapsed column', (width) => {

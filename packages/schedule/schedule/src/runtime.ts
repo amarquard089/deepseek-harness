@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { inspect } from 'node:util'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import type { ContextFormed } from '@deepseek-ai/dsh-llm'
-declare module '@deepseek-ai/dsh-llm' {
+declare module '@deepseek-ai/dsh-llm/types' {
   interface MessageSourceMap {
     'schedule': { kind: 'schedule' } & ContextFormed
   }
@@ -28,7 +28,7 @@ import { formatScheduleLocalTime } from './domain.ts'
 import { appendDelivery } from './delivery-history.ts'
 import { createSpecOf, destinationOf, legacyDirectoryOf } from './storage.ts'
 import type { ScheduleStoredCreate, ScheduleTask } from './storage.ts'
-import type { DeliveryRetentionBounds, ScheduleDeliveryReceipt, ScheduleId } from './types.ts'
+import type { DeliveryRetentionBounds, ScheduleDeliveryReceipt, ScheduleId, ScheduleRecord } from './types.ts'
 
 /** Fixed per-task delivery floor interval, timed or manual, of a target other than `new`; it matches the shortest recurrence spacing. */
 export const MIN_DELIVERY_INTERVAL_MS = MIN_EVERY_INTERVAL_SECONDS * 1_000
@@ -89,11 +89,16 @@ function batchSessionOf(task: ScheduleTask): SessionIdType | undefined {
     : undefined
 }
 
+/** Whether a delivery failure reports a target Session that no longer exists. */
+function targetMissing(error: unknown): boolean {
+  return error instanceof SessionPersistenceNotFoundError
+    || (error instanceof RemoteError && error.code === 'session/not-found')
+}
+
 /** Receives time and task inputs; delivery and management share the serialized operation. */
 export class ScheduleRuntime {
   private readonly time: TimeSource
   private readonly executing = new Set<ScheduleId>()
-  private stopping = false
 
   /**
    * @param ctx - Host services used to resume and enqueue.
@@ -106,6 +111,7 @@ export class ScheduleRuntime {
    * @param sessionController - Acquire the creation provider, awaiting its binding and retaining it for this transaction.
    * @param directoryWorkspace - Resolve the Workspace that a creation target's directory still names, or undefined
    *   when it names none; only a directory stored before Schedule version 3 names one.
+   * @param forget - Remove tasks whose target Session no longer exists, inside the current transaction.
    */
   constructor(
     private readonly ctx: Context,
@@ -118,6 +124,7 @@ export class ScheduleRuntime {
     private readonly sessionController: () => Context['sessionController'] | undefined
       | Promise<Context['sessionController'] | undefined>,
     private readonly directoryWorkspace: (directory: string) => Promise<TargetWorkspace | undefined>,
+    private readonly forget: (ids: readonly ScheduleRecord['id'][]) => Promise<void>,
   ) {
     this.time = new TimeSource(async () => {
       try {
@@ -132,13 +139,13 @@ export class ScheduleRuntime {
   }
 
   /** Request a time input after startup or a durable change; failures are reported without automatic retry. */
-  requestDrive(): void { this.time.request() }
+  requestDrive(): void {
+    // Loading can finish after permanent disposal was requested. Do not start a new scan.
+    if (!this.ctx.fiber.isDisposed) this.time.request()
+  }
 
   /** Stop time production and await its accepted callback after the owner drains the shared FIFO. */
-  async dispose(): Promise<void> {
-    this.stopping = true
-    await this.time.dispose()
-  }
+  dispose(): Promise<void> { return this.time.dispose() }
 
   /**
    * Queue one manual execution without consuming or moving its scheduled occurrence.
@@ -162,7 +169,7 @@ export class ScheduleRuntime {
    * this delivery. Other delivery failures preserve their cause and may follow partial persistence.
    */
   async deliverSource(id: ScheduleId, candidate: AutomationCandidate): Promise<void> {
-    if (this.stopping) throw new SourceError('The Schedule runtime is stopping.', 'SOURCE_CLOSED')
+    if (this.time.isClosing) throw new SourceError('The Schedule runtime is stopping.', 'SOURCE_CLOSED')
     const { text } = candidate
     if (!fitsSourceInput(text)) {
       throw new SourceError(`Source observation exceeds ${String(MAX_SOURCE_JSON_BYTES)} UTF-8 bytes as JSON. Shorten the observation before submitting it.`, 'SOURCE_INPUT_TOO_LARGE')
@@ -193,8 +200,8 @@ export class ScheduleRuntime {
         }
         return { task, admitted: false }
       }
-      const target = await this.resolveTarget(task)
-      if (this.stopping) throw new SourceError('The Schedule runtime is stopping.', 'SOURCE_CLOSED')
+      const target = await this.resolvedOrForgotten(task, async () => this.resolveTarget(task))
+      if (this.time.isClosing) throw new SourceError('The Schedule runtime is stopping.', 'SOURCE_CLOSED')
       // Sample after Session restoration, which can take longer than one delivery interval.
       const occurrenceAt = new Date(Date.now()).toISOString()
       const held = task.target.kind !== 'new' ? [id] : []
@@ -246,14 +253,14 @@ export class ScheduleRuntime {
       && !this.executing.has(task.record.id)
       && Date.parse(task.record.scheduledAt) <= scanNow)
     for (const task of due) {
-      if (this.stopping) return
+      if (this.time.isClosing) return
       if (handled.has(task.record.id)) continue
       const session = batchSessionOf(task)
       const group = session === undefined ? [task] : due.filter(candidate => batchSessionOf(candidate) === session)
       for (const member of group) handled.add(member.record.id)
       for (const id of await this.deliverDue(group, session !== undefined)) failed.add(id)
     }
-    if (this.stopping) return
+    if (this.time.isClosing) return
     const next = this.tasks().filter(task => task.status === 'active'
       && !failed.has(task.record.id)
       && !this.executing.has(task.record.id))
@@ -285,7 +292,7 @@ export class ScheduleRuntime {
       const first = admitted[0]
       if (first === undefined) return []
       const target = await this.resolveTarget(first)
-      if (this.stopping) return []
+      if (this.time.isClosing) return []
       const now = Date.now()
       // Session restoration can span a wall-clock rollback; future members keep their timer obligation.
       admitted = admitted.filter(member => Date.parse(member.record.scheduledAt) <= now)
@@ -320,12 +327,82 @@ export class ScheduleRuntime {
       const failedAt = Date.now()
       const ids = pending.map(member => member.record.id)
       this.ctx.logger.warn(`schedule: reminders ${JSON.stringify(ids)} were not acknowledged: ${String(error)}`)
+      // A target Session confirmed gone from persistence never receives this delivery, so the task cannot stay armed.
+      if (targetMissing(error)) await this.forgetMissingTargets(pending, error)
       return pending.filter(member => Date.parse(member.record.scheduledAt) <= failedAt).map(member => member.record.id)
     }
   }
 
-  /** Earliest wall-clock instant at which this task may admit another delivery. */
-  private nextAdmissionAt(task: ScheduleTask): number {
+  /**
+   * Resolve a delivery target, removing a `session` target's task when that Session no longer exists.
+   *
+   * A failed deletion clean-up can leave such a task behind, and every later delivery would find the missing Session.
+   * @param task - Task whose target is resolved.
+   * @param resolve - Target resolution to run.
+   * @returns The resolved target; a missing target Session still rejects with the resolution failure.
+   */
+  private async resolvedOrForgotten(
+    task: ScheduleTask,
+    resolve: () => Promise<DeliveryTarget>,
+  ): Promise<DeliveryTarget> {
+    try {
+      return await resolve()
+    } catch (error: unknown) {
+      if (task.target.kind === 'session' && await this.targetGone(task.target.sessionId, error)) {
+        await this.forgetTasks([task.record.id])
+      }
+      throw error
+    }
+  }
+
+  /**
+   * Whether a failed delivery reports a target Session that session persistence confirms no longer exists.
+   *
+   * `session/not-found` also covers a stored Session that cannot be resumed, so only a `stat` miss removes its tasks;
+   * a failed `stat` keeps them.
+   * @param sessionId - Target Session of the failed delivery.
+   * @param error - Failure reported by target resolution or delivery.
+   * @returns Whether the task may be removed.
+   */
+  private async targetGone(sessionId: SessionIdType, error: unknown): Promise<boolean> {
+    if (!targetMissing(error)) return false
+    try {
+      return (await this.ctx.sessionPersistence.stat(sessionId)) === undefined
+    } catch (statError: unknown) {
+      this.ctx.logger.warn(`schedule: checking deleted target session ${sessionId} failed: ${String(statError)}`)
+      return false
+    }
+  }
+
+  /**
+   * Remove the delivered tasks whose `session` target no longer exists.
+   *
+   * A rejected removal is logged: the next delivery attempt retries it.
+   * @param pending - Tasks whose delivery failed without committing.
+   * @param error - Failure reported by the delivery.
+   */
+  private async forgetMissingTargets(pending: readonly ScheduleTask[], error: unknown): Promise<void> {
+    const ids: ScheduleRecord['id'][] = []
+    for (const member of pending) {
+      if (member.target.kind !== 'session') continue
+      if (await this.targetGone(member.target.sessionId, error)) ids.push(member.record.id)
+    }
+    await this.forgetTasks(ids)
+  }
+
+  /**
+   * Remove tasks the caller found undeliverable.
+   * @param ids - Tasks to remove.
+   */
+  private async forgetTasks(ids: readonly ScheduleRecord['id'][]): Promise<void> {
+    try {
+      await this.forget(ids)
+    } catch (error: unknown) {
+      this.ctx.logger.warn(`schedule: removing tasks of deleted session(s) ${JSON.stringify(ids)} failed: ${String(error)}`)
+    }
+  }
+
+  /** Earliest wall-clock instant at which this task may admit another delivery. */  private nextAdmissionAt(task: ScheduleTask): number {
     const receipt = task.lastDelivery
     if (receipt === undefined) return Number.NEGATIVE_INFINITY
     const interval = task.target.kind === 'new' ? this.limits.newSessionIntervalMs : MIN_DELIVERY_INTERVAL_MS
@@ -419,7 +496,7 @@ export class ScheduleRuntime {
   private watchExecution(ids: readonly ScheduleId[], execution: Promise<void>): void {
     const finish = (): void => {
       for (const id of ids) this.executing.delete(id)
-      if (this.stopping) return
+      if (this.time.isClosing) return
       this.changed()
       this.requestDrive()
     }

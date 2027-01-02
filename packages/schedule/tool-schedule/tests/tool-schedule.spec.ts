@@ -160,7 +160,7 @@ describe('Schedule model tools', () => {
     await mountToolSchedule(test.ctx, later)
     expect(test.ctx.tools.getAll(later)).toEqual([])
     expect(renderPrompt(await test.ctx.systemPrompt.assemble({ scope: later }))).not.toContain(AUTHORIZATION)
-    await test.ctx.plugin(ScheduleService)
+    await test.ctx.use(ScheduleService)
     for (const agent of [test.agent, later]) {
       expect(test.ctx.tools.getAll(agent).map(schema => schema.name).sort()).toEqual(TOOL_NAMES)
       expect(renderPrompt(await test.ctx.systemPrompt.assemble({ scope: agent })).split(AUTHORIZATION)).toHaveLength(2)
@@ -180,8 +180,8 @@ describe('Schedule model tools', () => {
   it.each(['native', 'ptc'] as const)('renders one shared authorization instruction in %s mode', async (mode) => {
     const test = await setup()
     if (mode === 'ptc') {
-      await test.ctx.plugin(PromptRuntime)
-      await test.scope.ctx.plugin(PtcToolRegistry)
+      await test.ctx.use(PromptRuntime)
+      await test.scope.ctx.use(PtcToolRegistry)
     }
     const assembly = await test.ctx.systemPrompt.assemble({ scope: test.agent, toolStep: ToolStep.capture(test.ctx.tools, test.agent) })
     expect(renderPrompt(assembly).split(AUTHORIZATION)).toHaveLength(2)
@@ -204,8 +204,9 @@ describe('Schedule model tools', () => {
     const agent = await agentFor(test.ctx, 'restricted')
     const scope = createScope(test.ctx, agent, { parent: test.agent })
     try {
-      const restriction = await scope.ctx.plugin(Object.assign((ctx: Context) => { ctx.tools.restrict({ allow }) },
+      const restriction = scope.ctx.use(Object.assign((ctx: Context) => { ctx.tools.restrict({ allow }) },
         { inject: ['tools'] }))
+      await restriction
       const assembly = await test.ctx.systemPrompt.assemble({ scope: agent })
       expect(assembly.tools.map(tool => tool.name)).toEqual(allow)
       const managed = allow.includes('schedule_create') || allow.includes('schedule_edit')
@@ -221,7 +222,7 @@ describe('Schedule model tools', () => {
 
   it('refuses every call dispatched without a caller Agent', async () => {
     const test = await harness(); tests.push(test)
-    await test.ctx.plugin(ToolSchedule)
+    await test.ctx.use(ToolSchedule)
     for (const [name, args] of CALLS) {
       const result = await executeToolFixture(test.ctx, {
         callId: brandString<ToolCallId>('agentless-call'), signal: new AbortController().signal, name, arguments: args,
@@ -301,8 +302,8 @@ describe('Schedule model tools', () => {
     // Under the PTC root `schedule_create` is a program binding, so the decoded example runs through the definition.
     const create = test.ctx.tools.get('schedule_create', test.agent)
     if (create === undefined) throw new Error('missing schedule_create')
-    await test.ctx.plugin(PromptRuntime)
-    await test.scope.ctx.plugin(PtcToolRegistry)
+    await test.ctx.use(PromptRuntime)
+    await test.scope.ctx.use(PtcToolRegistry)
     const assembly = await test.ctx.systemPrompt.assemble({ scope: test.agent, toolStep: ToolStep.capture(test.ctx.tools, test.agent) })
     const sdk = assembly.sections.find(section => section.name === 'tools:sdk')?.text ?? ''
     const example = /Example: ("[^"\n]+")/.exec(sdk)?.[1]
@@ -315,6 +316,34 @@ describe('Schedule model tools', () => {
       callId: brandString<ToolCallId>('sdk-example'), rootCallId: brandString<ToolCallId>('sdk-example'), token: Symbol('sdk-example') as ToolExecutionToken,
       name: 'schedule_create', arguments: { ...TASK, rrule }, agent: test.agent, signal: new AbortController().signal, deferContext() {}, concludeTurn() {},
     })).toMatchObject({ kind: 'rrule' })
+  })
+
+  it('declares the task once for every visible subset of Schedule bindings', async () => {
+    const test = await setup()
+    const agent = await agentFor(test.ctx, 'restricted')
+    const scope = createScope(test.ctx, agent, { parent: test.agent })
+    await test.ctx.use(PromptRuntime)
+    await scope.ctx.use(PtcToolRegistry)
+    for (let mask = 0; mask < 2 ** TOOL_NAMES.length; mask++) {
+      const allow = TOOL_NAMES.filter((_, index) => (mask & (1 << index)) !== 0)
+      const restriction = scope.ctx.use(Object.assign((ctx: Context) => { ctx.tools.restrict({ allow }) },
+        { inject: ['tools'] }))
+      try {
+        await restriction
+        const toolStep = ToolStep.capture(test.ctx.tools, agent)
+        const assembly = await test.ctx.systemPrompt.assemble({ scope: agent, toolStep })
+        const sdk = assembly.sections.find(section => section.name === 'tools:sdk')?.text ?? ''
+        expect(sdk).toContain('Program-only SDK bindings:')
+        const declarations = allow.length === 0 ? 0 : 1
+        expect(sdk.match(/type SdkScheduledTask = /g) ?? [], allow.join(',')).toHaveLength(declarations)
+        expect(sdk.match(/scheduledAtLocal: string;/g) ?? []).toHaveLength(declarations)
+        expect(sdk.match(/\bSdkScheduledTask\b/g) ?? []).toHaveLength(declarations + allow.length)
+        expect(sdk.includes('items: SdkScheduledTask[];')).toBe(allow.includes('schedule_list'))
+        for (const name of TOOL_NAMES) expect(sdk.includes(`tools.${name}:`)).toBe(allow.includes(name))
+      } finally {
+        await restriction.dispose()
+      }
+    }
   })
 
   it.each([

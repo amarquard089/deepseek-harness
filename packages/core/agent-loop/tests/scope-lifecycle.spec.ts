@@ -3,7 +3,7 @@
 import * as NativeToolRegistry from '@deepseek-ai/dsh-tool-registry-native'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
-import { Context, symbols, type EffectMeta, type Fiber } from '@deepseek-ai/cordis'
+import { Context, FiberState, symbols, type EffectMeta, type Fiber } from '@deepseek-ai/cordis'
 import LlmRuntime from '@deepseek-ai/dsh-llm'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import SessionStore from '@deepseek-ai/dsh-session-store'
@@ -20,19 +20,20 @@ import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
 import { MockAdapter, textResponse } from './mock-adapter.ts'
 import { brandString } from '@deepseek-ai/dsh-brand'
-import { checkpointRowsOf, createLiveSession } from '@deepseek-ai/dsh-agent-loop-testkit'
+import { createTestAgent, checkpointRowsOf, createLiveSession } from '@deepseek-ai/dsh-agent-loop-testkit'
 
 async function harnessWithLoop(adapter: MockAdapter = new MockAdapter([textResponse('ok')])): Promise<{ ctx: Context; loopFiber: Fiber }> {
   const ctx = new Context()
-  await ctx.plugin(LlmRuntime)
-  await ctx.plugin(SessionStore)
-  await ctx.plugin(PersistedSessionDataService)
-  await ctx.plugin(SessionProjectionRegistry)
-  await ctx.plugin(SystemPrompt, { personaPrefix: 'You are the deployment.' })
-  await ctx.plugin(ToolRuntime)
-  await ctx.plugin(NativeToolRegistry)
-  await ctx.plugin(AgentRegistry)
-  const loopFiber = await ctx.plugin(AgentLoop, {})
+  await ctx.use(LlmRuntime)
+  await ctx.use(SessionStore)
+  await ctx.use(PersistedSessionDataService)
+  await ctx.use(SessionProjectionRegistry)
+  await ctx.use(SystemPrompt, { personaPrefix: 'You are the deployment.' })
+  await ctx.use(ToolRuntime)
+  await ctx.use(NativeToolRegistry)
+  await ctx.use(AgentRegistry)
+  const loopFiber = ctx.use(AgentLoop, {})
+  await loopFiber
   ctx.llm.registerAdapter(['mock'], adapter)
   return { ctx, loopFiber }
 }
@@ -83,7 +84,7 @@ describe('agent scope lifecycle', () => {
       order.push('created:end')
     })
     ctx.on('agent/created', () => { order.push('created:second') })
-    const creating = ctx.agentLoop.create(brandString<SessionId>('serial-start')).then((agent) => {
+    const creating = createTestAgent(ctx, brandString<SessionId>('serial-start')).then((agent) => {
       order.push('ready')
       return agent
     })
@@ -104,7 +105,8 @@ describe('agent scope lifecycle', () => {
     const entered = Promise.withResolvers<undefined>()
     const release = Promise.withResolvers<undefined>()
     let ownerCtx!: Context
-    const owner = await ctx.plugin(Object.assign((inner: Context) => { ownerCtx = inner }, { inject: ['agents'] }))
+    const owner = ctx.use(Object.assign((inner: Context) => { ownerCtx = inner }, { inject: ['agents'] }))
+    await owner
     const order: string[] = []
     const id = brandString<SessionId>('serial-owner-dispose')
     ctx.on('agent/created', async ({ agent }) => {
@@ -197,8 +199,8 @@ describe('agent scope lifecycle', () => {
     const controller = new AbortController()
     let aborted = false
     let scopeReleased = false
-    ctx.on('internal/plugin', (fiber) => {
-      if (aborted || fiber.name !== 'scope') return
+    ctx.on('internal/status', (fiber) => {
+      if (aborted || fiber.name !== 'scope' || !fiber.isLive) return
       aborted = true
       fiber.ctx.effect(() => () => new Promise<void>((resolve) => {
         setImmediate(() => {
@@ -237,7 +239,7 @@ describe('agent scope lifecycle', () => {
     thrown = createFailure
     let createCaught: unknown
     try {
-      await ctx.agentLoop.create(brandString<SessionId>('unknown-create'))
+      await createTestAgent(ctx, brandString<SessionId>('unknown-create'))
     } catch (error: unknown) {
       createCaught = error
     }
@@ -256,7 +258,7 @@ describe('agent scope lifecycle', () => {
 
   it('tags agent.ctx with the Agent scope key', async () => {
     const ctx = await harness()
-    const agent = await ctx.agentLoop.create(brandString<SessionId>('a1'), { provider: 'mock', model: 'mock' })
+    const agent = await createTestAgent(ctx, brandString<SessionId>('a1'), { provider: 'mock', model: 'mock' })
     expect(scopeOf(agent.ctx)).toBe(agent)
     await agent.whenIdle()
   })
@@ -295,18 +297,20 @@ describe('agent scope lifecycle', () => {
     expect(ctx.sessionProjections.getProjections(cold).values.inbox).toEqual({ 'next-turn': [], 'next-step': [] })
     let first!: Awaited<ReturnType<typeof ctx.agents.create>>
     let second!: Awaited<ReturnType<typeof ctx.agents.create>>
-    const firstOwner = await ctx.plugin(Object.assign(async (inner: Context) => {
+    const firstOwner = ctx.use(Object.assign(async (inner: Context) => {
       first = await inner.agents.create({
         sessionId: brandString<SessionId>('projection-owner-first'),
         agentOptions: { provider: 'mock', model: 'mock' },
       })
     }, { inject: ['agents'] }))
-    const secondOwner = await ctx.plugin(Object.assign(async (inner: Context) => {
+    await firstOwner
+    const secondOwner = ctx.use(Object.assign(async (inner: Context) => {
       second = await inner.agents.create({
         sessionId: brandString<SessionId>('projection-owner-second'),
         agentOptions: { provider: 'mock', model: 'mock' },
       })
     }, { inject: ['agents'] }))
+    await secondOwner
 
     expect(checkpointRowsOf(ctx, first.agent.session).inbox?.val).toBeDefined()
     await firstOwner.dispose()
@@ -327,8 +331,8 @@ describe('agent scope lifecycle', () => {
 
   it('agent.ctx listeners hear only their own agent (scoped dispatch end to end)', async () => {
     const ctx = await harness(new MockAdapter([textResponse('one'), textResponse('two')]))
-    const a = await ctx.agentLoop.create(brandString<SessionId>('a'), { provider: 'mock', model: 'mock' })
-    const b = await ctx.agentLoop.create(brandString<SessionId>('b'), { provider: 'mock', model: 'mock' })
+    const a = await createTestAgent(ctx, brandString<SessionId>('a'), { provider: 'mock', model: 'mock' })
+    const b = await createTestAgent(ctx, brandString<SessionId>('b'), { provider: 'mock', model: 'mock' })
 
     const heard: string[] = []
     a.ctx.on('agent/status', ({ agent: subject, status }) => void heard.push(`a-sees:${subject.id}:${status}`))
@@ -501,7 +505,7 @@ describe('agent scope lifecycle', () => {
     ctx.on('agent/created', () => void published.push('agent/created'))
 
     let creating!: ReturnType<typeof ctx.agents.create>
-    const owner = await ctx.plugin(Object.assign((inner: Context) => {
+    const owner = ctx.use(Object.assign((inner: Context) => {
       creating = inner.agents.create({
         sessionId: brandString<SessionId>('owner-race-s'),
         agentOptions: { provider: 'mock', model: 'mock' },
@@ -511,6 +515,7 @@ describe('agent scope lifecycle', () => {
         },
       })
     }, { inject: ['agents'] }))
+    await owner
     await setupStarted.promise
 
     await owner.dispose()
@@ -528,7 +533,7 @@ describe('agent scope lifecycle', () => {
     const gate2 = Promise.withResolvers<undefined>()
     const setupStarted2 = Promise.withResolvers<undefined>()
     let creating2!: ReturnType<typeof ctx.agents.create>
-    const owner2 = await ctx.plugin(Object.assign((inner: Context) => {
+    const owner2 = ctx.use(Object.assign((inner: Context) => {
       creating2 = inner.agents.create({
         sessionId: brandString<SessionId>('owner-race-s-2'),
         agentOptions: { provider: 'mock', model: 'mock' },
@@ -538,6 +543,7 @@ describe('agent scope lifecycle', () => {
         },
       })
     }, { inject: ['agents'] }))
+    await owner2
     await setupStarted2.promise
     gate2.resolve(undefined)
     const unload2 = owner2.dispose()
@@ -591,7 +597,8 @@ describe('agent scope lifecycle', () => {
       agentOptions: { provider: 'mock', model: 'mock' },
       setup: () => { setupCalls += 1 },
     })
-    await expect(creating).rejects.toThrow(/agent loop is not active/)
+    // The scope never leaves PENDING, so its first effect fails before setup.
+    await expect(creating).rejects.toMatchObject({ code: 'NOT_LIVE' })
     await loopFiber.dispose()
     expect(setupCalls).toBe(0)
     expect(ctx.agents.get(brandString<SessionId>('factory-scope-race-s'))).toBeUndefined()
@@ -608,8 +615,8 @@ describe('agent scope lifecycle', () => {
     let ownerDisposal!: Promise<void>
     let scopeFiber: Fiber | undefined
     let creating!: ReturnType<typeof ctx.agents.create>
-    ctx.on('internal/plugin', (fiber) => {
-      if (fiber.name !== 'scope' || scopeFiber !== undefined) return
+    ctx.on('internal/status', (fiber) => {
+      if (fiber.name !== 'scope' || scopeFiber !== undefined || !fiber.isLive) return
       scopeFiber = fiber
       fiber.ctx.effect(() => async () => {
         cleanupStarted.resolve(undefined)
@@ -618,7 +625,7 @@ describe('agent scope lifecycle', () => {
       ownerDisposal = ownerFiber.dispose()
     })
 
-    const owner = ctx.plugin(Object.assign((inner: Context) => {
+    const owner = ctx.use(Object.assign((inner: Context) => {
       ownerFiber = inner.fiber
       creating = inner.agents.create({
         sessionId: brandString<SessionId>('caller-scope-race-s'),
@@ -634,8 +641,8 @@ describe('agent scope lifecycle', () => {
     gate.resolve(undefined)
     await expect(creating).rejects.toThrow(/owner disposed during setup/)
     await ownerDisposal
-    await owner
-    expect(scopeFiber?.uid).toBeNull()
+    expect(await owner.settle()).toEqual({ state: FiberState.DISPOSED })
+    expect(scopeFiber?.isDisposed).toBe(true)
     expect(ctx.agents.get(brandString<SessionId>('caller-scope-race-s'))).toBeUndefined()
     expect(ctx.sessions.get(brandString<SessionId>('caller-scope-race-s'))).toBeUndefined()
     await owner.dispose()
@@ -655,7 +662,7 @@ describe('agent scope lifecycle', () => {
 
     // The mid-setup unload races publication: create either rejects or its
     // published agent is torn straight back down — both leave no state.
-    await ctx.agentLoop.create(brandString<SessionId>('config-scope-race'), { provider: 'mock', model: 'mock' })
+    await createTestAgent(ctx, brandString<SessionId>('config-scope-race'), { provider: 'mock', model: 'mock' })
       .then(() => undefined, () => undefined)
     await unloading
     expect(ctx.agents.get(brandString<SessionId>('config-scope-race')) === undefined).toBe(true)
@@ -667,9 +674,9 @@ describe('agent scope lifecycle', () => {
     const ctx = await harness()
     const id = brandString<SessionId>('config-prepare-failure')
 
-    await expect(ctx.agentLoop.create(id, { provider: 'mock', model: 'mock' }, { cwd: 'relative' }))
+    await expect(createTestAgent(ctx, id, { provider: 'mock', model: 'mock' }, { cwd: 'relative' }))
       .rejects.toThrow(/absolute path/)
-    const replacement = await ctx.agentLoop.create(id, { provider: 'mock', model: 'mock' }, { cwd: '/recovered' })
+    const replacement = await createTestAgent(ctx, id, { provider: 'mock', model: 'mock' }, { cwd: '/recovered' })
     expect(ctx.agents.get(id)).toBe(replacement)
     await replacement.whenIdle()
     await ctx.fiber.dispose()
@@ -723,7 +730,7 @@ describe('agent scope lifecycle', () => {
   it('keeps AgentLoop dependencies available when the caller injects only agents', async () => {
     const ctx = await harness()
     let creating!: ReturnType<typeof ctx.agents.create>
-    const owner = await ctx.plugin(Object.assign((inner: Context) => {
+    const owner = ctx.use(Object.assign((inner: Context) => {
       creating = inner.agents.create({
         sessionId: brandString<SessionId>('dependency-origin-s'),
         agentOptions: { provider: 'mock', model: 'mock' },
@@ -742,6 +749,7 @@ describe('agent scope lifecycle', () => {
         },
       })
     }, { inject: ['agents'] }))
+    await owner
 
     const handle = await creating
     const assembly = await ctx.systemPrompt.assemble(assembleContextFor(handle.agent))
@@ -776,7 +784,7 @@ describe('agent scope lifecycle', () => {
       if (session.id === brandString<SessionId>('session-created-barrier-s')) lifecycle.push('session-disposed')
     })
 
-    const owner = await ctx.plugin(Object.assign((inner: Context) => {
+    const owner = ctx.use(Object.assign((inner: Context) => {
       ownerCtx = inner
       creating = inner.agents.create({
         sessionId: brandString<SessionId>('session-created-barrier-s'),
@@ -784,6 +792,7 @@ describe('agent scope lifecycle', () => {
         agentOptions: { provider: 'mock', model: 'mock' },
       })
     }, { inject: ['agents'] }))
+    await owner
 
     await expect(creating).rejects.toThrow(/owner disposed during setup/)
     await owner.dispose()
@@ -825,13 +834,14 @@ describe('agent scope lifecycle', () => {
       if (session.id === brandString<SessionId>('agent-created-barrier-s')) lifecycle.push('session-disposed')
     })
 
-    const owner = await ctx.plugin(Object.assign((inner: Context) => {
+    const owner = ctx.use(Object.assign((inner: Context) => {
       ownerCtx = inner
       creating = inner.agents.create({
         sessionId: brandString<SessionId>('agent-created-barrier-s'),
         agentOptions: { provider: 'mock', model: 'mock' },
       })
     }, { inject: ['agents'] }))
+    await owner
 
     await expect(creating).rejects.toThrow(/owner disposed during setup/)
     await owner.dispose()
@@ -872,13 +882,14 @@ describe('agent scope lifecycle', () => {
       observerSawLive = true
     })
 
-    const owner = await ctx.plugin(Object.assign((inner: Context) => {
+    const owner = ctx.use(Object.assign((inner: Context) => {
       ownerCtx = inner
       creating = inner.agents.create({
         sessionId: brandString<SessionId>('agent/created-dispose-s'),
         agentOptions: { provider: 'mock', model: 'mock' },
       })
     }, { inject: ['agents'] }))
+    await owner
 
     await expect(creating).rejects.toThrow(/owner disposed during setup/)
     await owner.dispose()
@@ -972,23 +983,23 @@ describe('agent scope lifecycle', () => {
       }
     })
 
-    await expect(ctx.agentLoop.create(brandString<SessionId>('config-bad'), { provider: 'mock', model: 'mock' }))
+    await expect(createTestAgent(ctx, brandString<SessionId>('config-bad'), { provider: 'mock', model: 'mock' }))
       .rejects.toThrow('config publish failed')
     await expect.poll(() => ctx.agents.get(brandString<SessionId>('config-bad')) === undefined).toBe(true)
     await expect.poll(() => ctx.sessions.list().length).toBe(sessionsBefore)
   })
 
-  it('registrations through a disposed agent ctx throw INACTIVE_EFFECT', async () => {
+  it('registrations through a disposed agent ctx throw NOT_LIVE', async () => {
     const ctx = await harness()
     const handle = await ctx.agents.create({ sessionId: brandString<SessionId>('s1'), agentOptions: { provider: 'mock', model: 'mock' } })
     await handle.dispose()
-    expect(() => handle.agent.ctx.on('agent/status', () => {})).toThrow(/inactive context/)
+    expect(() => handle.agent.ctx.on('agent/status', () => {})).toThrow('fiber is not live')
   })
 
   it('agentEvents fuses carrier and subject for custom drivers', async () => {
     const ctx = await harness()
-    const agent = await ctx.agentLoop.create(brandString<SessionId>('a1'), { provider: 'mock', model: 'mock' })
-    const other = await ctx.agentLoop.create(brandString<SessionId>('a2'), { provider: 'mock', model: 'mock' })
+    const agent = await createTestAgent(ctx, brandString<SessionId>('a1'), { provider: 'mock', model: 'mock' })
+    const other = await createTestAgent(ctx, brandString<SessionId>('a2'), { provider: 'mock', model: 'mock' })
     const heard: string[] = []
     agent.ctx.on('agent/error', ({ agent: subject, turn }) => void heard.push(`${subject.id}:${turn}`))
 
@@ -1000,9 +1011,10 @@ describe('agent scope lifecycle', () => {
   it('owner unload honors the documented teardown order: unregistration AFTER the drain, before detach', async () => {
     const ctx = await harness()
     let handle!: Awaited<ReturnType<typeof ctx.agents.create>>
-    const owner = await ctx.plugin(Object.assign(async (inner: Context) => {
+    const owner = ctx.use(Object.assign(async (inner: Context) => {
       handle = await inner.agents.create({ sessionId: brandString<SessionId>('o1-s'), agentOptions: { provider: 'mock', model: 'mock' } })
     }, { inject: ['agents'] }))
+    await owner
     const { agent } = handle
 
     const order: string[] = []
@@ -1036,9 +1048,10 @@ describe('agent scope lifecycle', () => {
   it('handle.dispose() during owner unload still awaits true quiescence (shared boundary)', async () => {
     const ctx = await harness()
     let handle!: Awaited<ReturnType<typeof ctx.agents.create>>
-    const owner = await ctx.plugin(Object.assign(async (inner: Context) => {
+    const owner = ctx.use(Object.assign(async (inner: Context) => {
       handle = await inner.agents.create({ sessionId: brandString<SessionId>('h1-s'), agentOptions: { provider: 'mock', model: 'mock' } })
     }, { inject: ['agents'] }))
+    await owner
 
     const teardownDone: string[] = []
     ctx.on('agent/disposed', () => void teardownDone.push('unregistered'))
@@ -1073,7 +1086,7 @@ describe('agent scope lifecycle', () => {
     const gate = Promise.withResolvers<undefined>()
     const cleanupStarted = Promise.withResolvers<undefined>()
     let handle!: Awaited<ReturnType<typeof ctx.agents.create>>
-    const owner = await ctx.plugin(Object.assign(async (inner: Context) => {
+    const owner = ctx.use(Object.assign(async (inner: Context) => {
       handle = await inner.agents.create({
         sessionId: brandString<SessionId>('manual-first-s'),
         agentOptions: { provider: 'mock', model: 'mock' },
@@ -1085,6 +1098,7 @@ describe('agent scope lifecycle', () => {
         },
       })
     }, { inject: ['agents'] }))
+    await owner
 
     const disposing = handle.dispose()
     await cleanupStarted.promise

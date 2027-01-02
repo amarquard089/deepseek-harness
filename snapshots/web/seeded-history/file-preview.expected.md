@@ -3,4 +3,7 @@
 - button "Read the file again"
 - button "Show file location"
 - button "Show file tree"
-- text: alpha
+- button "Edit"
+- button "Find in file"
+- button "Copy"
+- textbox "Code"
