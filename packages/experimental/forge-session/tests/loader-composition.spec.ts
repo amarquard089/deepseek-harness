@@ -41,7 +41,7 @@ import type { SessionChangeRequest, SessionChangeRequestsListener } from '../src
 import type { ShellExecution } from '@deepseek-ai/dsh-shell'
 import type { ToolExecution, ToolExecutionResult, ToolExecutionToken } from '@deepseek-ai/dsh-tools'
 import { brandString } from '@deepseek-ai/dsh-brand'
-import { checkpointRowsOf, createLiveSession } from '@deepseek-ai/dsh-agent-loop-testkit'
+import { createTestAgent, checkpointRowsOf, createLiveSession } from '@deepseek-ai/dsh-agent-loop-testkit'
 
 /**
  * GitHub CLI fixture: `pr create` prints PR 8; `pr view` prints PR 9, whose description links PR 6;
@@ -303,12 +303,12 @@ async function load(mode: 'native' | 'ptc' = 'native') {
 
   const ctx = context = new Context()
   ctx.baseUrl = pathToFileURL(root).href + '/'
-  await ctx.plugin(Loader)
+  await ctx.use(Loader)
   ctx.loader.builtins.include = Include
   for (const [specifier, plugin] of modules) ctx.loader.builtins[specifier] = plugin
   await ctx.loader.create({ name: 'cordis:include', config: { path: pathToFileURL(configPath).href } })
   await ctx.loader.await()
-  for (const entry of ctx.loader.entries()) await entry.fiber?.await()
+  for (const entry of ctx.loader.entries()) await entry.fiber
 
   const path = `PATH=${JSON.stringify(`${bin}:${process.env.PATH ?? ''}`)}`
   return { ctx, path, root }
@@ -360,7 +360,7 @@ function scriptedCommands(path: string): string[] {
 async function runTurn(ctx: Context, root: string, sessionId: string, calls: readonly ScriptedCall[]) {
   const model = new ScriptedModel(calls)
   ctx.llm.registerAdapter(['fixture'], model)
-  const agent = await ctx.agentLoop.create(brandString<SessionId>(sessionId), { provider: 'fixture', model: 'fixture' }, { cwd: root })
+  const agent = await createTestAgent(ctx, brandString<SessionId>(sessionId), { provider: 'fixture', model: 'fixture' }, { cwd: root })
   const idle: PromiseWithResolvers<void> = Promise.withResolvers()
   const stop = ctx.on('agent/status', ({ agent: subject, status }) => {
     if (subject === agent && status === 'idle') idle.resolve()

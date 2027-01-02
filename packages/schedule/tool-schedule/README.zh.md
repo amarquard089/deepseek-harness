@@ -25,7 +25,7 @@ kind: "package-reference"
 <a id="use-this-package"></a>
 ## 使用本包
 
-当某个 preset 的 agent 需要管理定时任务时，把下面这一行加入该 preset 的插件列表。随产品发布的 Web `standard`、`cordis` 与 `ptc` preset 会挂载它；`minimal` 不会。
+当某个 preset 的 agent 需要管理定时任务时，把下面这一行加入该 preset 的插件列表。随产品发布的 Web `ptc` 与 `standard` preset 会挂载它；`minimal` 不会。
 
 ### 何时选用
 
@@ -114,7 +114,7 @@ Native 和 PTC 模式下，每次组装 prompt 只加入一句固定文本。同
 
 #### Token effect
 
-凡是 preset 挂载了本包的 Agent，其每次请求都有固定的 schema 开销。省略该行的 preset 下的 Agent 不付出任何开销。
+原生请求包含每个可见工具的 schema。只要有一个 Schedule 绑定可见，PTC SDK 就为七种时间类型统一声明一次 `SdkScheduledTask`。列表页的 `items` 使用 `SdkScheduledTask[]`。每个签名保留各自的错误结果。没有可见的 Schedule 绑定时，SDK 省略该任务类型。
 
 #### KV Cache effect
 

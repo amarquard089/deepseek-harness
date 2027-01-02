@@ -21,7 +21,7 @@ import type { SessionSelectModelRequest } from '@deepseek-ai/dsh-api-session-con
 import type { ModelSelectionProjection } from '@deepseek-ai/dsh-agent/types'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import type { ReasoningEffortId } from '@deepseek-ai/dsh-llm/types'
-import type { CommandContribution, PopupSelectSpec, SelectOption } from '@deepseek-ai/dsh-client-ui-commands/client'
+import type { CommandContribution, PopupSelectSpec, SelectOption } from '@deepseek-ai/dsh-client-commands/client'
 import type { SubagentAddress, SubagentSelectModelRequest } from '@deepseek-ai/dsh-subagent/client'
 import type { ModelSelectInjected } from '../src/client/slots.ts'
 import { apply, inject } from '../src/client/index.ts'
@@ -131,9 +131,9 @@ async function bench(locale: 'zh' | 'en' = 'zh') {
     },
   }
   const remote = Object.assign(new TestRemote(ctx), { session: sessionRemote, subagents: subagentRemote, models: modelsRemote })
-  ctx.reflect.provide('remote:models', modelsRemote)
-  ctx.reflect.provide('remote:session', sessionRemote)
-  ctx.reflect.provide('remote:subagents', subagentRemote)
+  ctx[Context.services].provide('remote:models', modelsRemote)
+  ctx[Context.services].provide('remote:session', sessionRemote)
+  ctx[Context.services].provide('remote:subagents', subagentRemote)
   const blocks = new Map<SessionId, { reason: string } | undefined>()
   ctx.provide('conversation', {
     blocks: {
@@ -182,9 +182,9 @@ async function bench(locale: 'zh' | 'en' = 'zh') {
     subagentAddress: (id: SessionId) => addressed.get(id),
   })
   ctx.provide('uiResponsive', {} as never)
-  const fiber = ctx.plugin({ inject: [...inject], apply })
-  await fiber.await()
-  await ctx.plugin(function probe() {}).await()
+  const fiber = ctx.use({ inject: [...inject], apply })
+  await fiber
+  await ctx.use(function probe() {})
   const mint = (key: string, blank = false) => {
     const id = sid(key)
     const handle = createScope(ctx, id)

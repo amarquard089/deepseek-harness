@@ -12,7 +12,11 @@ import { DomainFacility } from '@deepseek-ai/dsh-storage-domain'
 import { RemoteError, type PeerId, type Principal, type RemoteInvocation } from '@deepseek-ai/dsh-typert-protocol'
 import WorkspaceRegistry, {
   EnvironmentResourcesInvalidError, EnvironmentUnknownError, type Environment,
+  WorkspaceSessionDeleteFailedError, WorkspaceSessionDeleteOriginError, WorkspaceSessionDeleteUnsupportedError,
+  WorkspaceSessionReleaseTimeoutError,
+  WorkspaceUnknownSessionError,
 } from '@deepseek-ai/dsh-workspace'
+import { SessionAlreadyOwnedError } from '@deepseek-ai/dsh-session-persistence'
 import type { EnvironmentId, WorkspaceId } from '@deepseek-ai/dsh-workspace/types'
 import RemoteAccessService, { type RemoteAccessCondition, type RemoteAccessRole } from '@deepseek-ai/dsh-api-remote-access'
 import WorkspaceController from '../src/index.ts'
@@ -62,20 +66,23 @@ function deferred<T>(): Deferred<T> {
   return { promise, resolve }
 }
 
-async function harness(options: { systemDocuments?: boolean } = {}) {
+async function harness(options: { systemDocuments?: boolean; sessionDelete?: boolean; installationDirectory?: string } = {}) {
   const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'dsh-workspace-controller-')))
   tempDirs.push(root)
   const ctx = new Context()
   roots.push(ctx)
-  await ctx.plugin(SessionStore)
-  await ctx.plugin(MemorySessionDataService)
-  await ctx.plugin(Storage)
+  await ctx.use(SessionStore)
+  await ctx.use(MemorySessionDataService)
+  await ctx.use(Storage)
   ctx.storage.backend.register('memory', new MemoryStorageBackend())
   const storageDomain = new DomainFacility(ctx, { backend: 'memory', routes: {} })
   ctx.storage.mount('domain', storageDomain)
   ctx.provide('storageDomain', storageDomain)
-  ctx.provide('sessionPersistence', { list: () => Promise.resolve([]) } as never)
-  await ctx.plugin(WorkspaceRegistry)
+  ctx.provide('sessionPersistence', {
+    list: () => Promise.resolve([]),
+    capabilities: () => ({ delete: options.sessionDelete ?? false }),
+  } as never)
+  await ctx.use(WorkspaceRegistry)
   const dispose = (): void => {}
   ctx.provide('typert', {
     lookups: { configure: () => dispose },
@@ -83,7 +90,10 @@ async function harness(options: { systemDocuments?: boolean } = {}) {
     resources: { register: vi.fn(() => dispose) },
   } as never)
   new RemoteAccessService(ctx)
-  const controller = new WorkspaceController(ctx, options.systemDocuments === true ? {} : { documentsDirectory: root })
+  const controller = new WorkspaceController(ctx, {
+    ...(options.systemDocuments === true ? {} : { documentsDirectory: root }),
+    ...(options.installationDirectory === undefined ? {} : { installationDirectory: options.installationDirectory }),
+  })
   return { controller, ctx, root, storageDomain }
 }
 
@@ -177,6 +187,83 @@ describe('WorkspaceController commands', () => {
       .resolves.toMatchObject({ workspace: { workspaceId: second.workspace.workspaceId, title: 'occupied' } })
     await expect(controller.delete({ workspaceId: 'missing' as WorkspaceId }))
       .rejects.toMatchObject({ code: 'workspace/not-found' })
+  })
+
+  it('withholds a Workspace inside the installation directory until the request accepts it', async () => {
+    const { controller, ctx, root } = await harness({ installationDirectory: 'D:\\DeepSeek Harness' })
+    // Only an installed Windows application has these paths, so the registry is answered for them here.
+    const registered = await ctx.workspaceRegistry.create(stageDir(root, 'registered'))
+    const resolveByPath = vi.spyOn(ctx.workspaceRegistry, 'resolveByPath').mockResolvedValue(undefined)
+    const create = vi.spyOn(ctx.workspaceRegistry, 'create').mockResolvedValue(registered)
+    const inside = 'D:\\DeepSeek Harness\\project'
+
+    await expect(controller.create({ path: inside })).rejects.toMatchObject({
+      code: 'workspace/installation-directory',
+      details: { path: inside },
+    })
+    await expect(controller.create({ path: 'd:\\deepseek harness' })).rejects.toMatchObject({
+      code: 'workspace/installation-directory',
+    })
+    expect(create).not.toHaveBeenCalled()
+    // A directory the registry cannot resolve stays an invalid path, wherever it would be.
+    resolveByPath.mockRejectedValueOnce(new Error('no such directory'))
+    await expect(controller.create({ path: 'D:\\DeepSeek Harness\\missing' })).rejects.toMatchObject({
+      code: 'workspace/invalid-path',
+    })
+    // A sibling whose name starts with the directory's name is outside it.
+    const sibling = 'D:\\DeepSeek Harness Projects\\demo'
+    await expect(controller.create({ path: sibling })).resolves.toMatchObject({ created: true })
+    expect(create).toHaveBeenLastCalledWith(sibling)
+
+    await expect(controller.create({ path: inside, acceptInstallationDirectory: true }))
+      .resolves.toMatchObject({ created: true })
+    expect(create).toHaveBeenLastCalledWith(inside)
+    // A registered Workspace resolves without another acceptance.
+    resolveByPath.mockResolvedValue(registered)
+    await expect(controller.create({ path: inside })).resolves.toMatchObject({
+      created: false,
+      workspace: { workspaceId: registered.id },
+    })
+    expect(create).toHaveBeenCalledTimes(2)
+  })
+
+  it('withholds a folder list that adds a directory inside the installation directory, and names such directories in a check', async () => {
+    const { controller, ctx, root } = await harness({ installationDirectory: 'D:\\DeepSeek Harness' })
+    const environments = ctx.workspaceRegistry.environments
+    const { defaultEnvironmentId: environmentId } = await ctx.workspaceRegistry.create(stageDir(root, 'shop'))
+    const held = environments.require(environmentId)
+    const main = held.resources[0].path
+    const inside = 'D:\\DeepSeek Harness\\data'
+    const setResources = vi.spyOn(environments, 'setResources')
+
+    await expect(controller.updateEnvironment({ environmentId, resources: dirs(main, inside) })).rejects.toMatchObject({
+      code: 'workspace/installation-directory',
+      details: { path: inside },
+    })
+    expect(setResources).not.toHaveBeenCalled()
+    // An unknown environment is reported as such, whatever its list names.
+    await expect(controller.updateEnvironment({ environmentId: 'missing' as EnvironmentId, resources: dirs(inside) }))
+      .rejects.toMatchObject({ code: 'workspace/environment-not-found' })
+
+    // Only an installed Windows application has these paths, so the store is answered for them here.
+    const withInside = { ...held, resources: [{ kind: 'dir', path: main }, { kind: 'dir', path: inside }] } satisfies typeof held
+    setResources.mockResolvedValue(withInside)
+    await expect(controller.updateEnvironment({ environmentId, resources: dirs(main, inside), acceptInstallationDirectory: true }))
+      .resolves.toMatchObject({ environment: { resources: dirs(main, inside) } })
+    expect(setResources).toHaveBeenLastCalledWith(environmentId, dirs(main, inside))
+    // A directory the environment already holds needs no acceptance, in any order of the list.
+    vi.spyOn(environments, 'get').mockReturnValue(withInside)
+    await expect(controller.updateEnvironment({ environmentId, resources: dirs(inside, main) })).resolves.toMatchObject({
+      environment: { environmentId },
+    })
+    expect(setResources).toHaveBeenLastCalledWith(environmentId, dirs(inside, main))
+
+    vi.spyOn(environments, 'unavailable').mockResolvedValue(dirs(inside))
+    const asked = dirs(main, inside, 'd:\\deepseek harness', 'D:\\DeepSeek Harness Tools', 'relative')
+    await expect(controller.checkResources({ resources: asked })).resolves.toEqual({
+      unavailable: dirs(inside),
+      insideInstallationDirectory: dirs(inside, 'd:\\deepseek harness'),
+    })
   })
 
   it('preserves Remote failures and propagates unexpected registry failures', async () => {
@@ -307,7 +394,7 @@ describe('WorkspaceController commands', () => {
     // Asking to stop the work archives the still-active Session and reaches
     // the stop providers first.
     const stops: string[] = []
-    const stopListening = ctx.on('workspace/session-stop', ({ sessionId }) => { stops.push(String(sessionId)) })
+    const stopListening = ctx.on('workspace/session-stop', ({ sessionIds }) => { stops.push(...sessionIds.map(String)) })
     await expect(controller.archiveSession({ sessionId: session.id, stopActivity: true }))
       .resolves.toEqual({ archivedSessionIds: [session.id] })
     expect(stops).toEqual([String(session.id)])
@@ -354,6 +441,39 @@ describe('WorkspaceController commands', () => {
     const failure = new Error('registry down')
     vi.spyOn(ctx.workspaceRegistry, 'archiveAllSessions').mockRejectedValueOnce(failure)
     await expect(controller.archiveAllSessions({ workspaceId: created.workspace.workspaceId })).rejects.toBe(failure)
+  })
+
+  it('deletes a Session and maps each registry refusal to its Remote code', async () => {
+    const { controller, ctx } = await harness({ sessionDelete: true })
+    const root = brandString<SessionId>('root')
+    const child = brandString<SessionId>('child')
+    const deleteSession = vi.spyOn(ctx.workspaceRegistry, 'deleteSession')
+    deleteSession.mockResolvedValueOnce([root, child])
+    await expect(controller.deleteSession({ sessionId: root })).resolves.toEqual({ deletedSessionIds: [root, child] })
+    expect(deleteSession).toHaveBeenCalledWith(root)
+
+    const cause = new Error('release timed out')
+    const refusals = [
+      [new WorkspaceUnknownSessionError(root, 'delete'), { code: 'session/not-found', details: { sessionId: root } }],
+      [new WorkspaceSessionDeleteOriginError(root), { code: 'gateway/bad-request' }],
+      [new WorkspaceSessionDeleteUnsupportedError(root), { code: 'session/delete-unsupported', details: { sessionId: root } }],
+      [new WorkspaceSessionReleaseTimeoutError(root, [root, child], 3000), {
+        code: 'workspace/session-delete-busy', details: { sessionId: root },
+      }],
+      [new SessionAlreadyOwnedError(child), { code: 'workspace/session-delete-busy', details: { sessionId: root } }],
+      [new WorkspaceSessionDeleteFailedError(root, [child], cause), {
+        code: 'workspace/session-delete-failed', details: { sessionId: root, remainingSessionIds: [child] },
+      }],
+    ] as const
+    for (const [error, expected] of refusals) {
+      deleteSession.mockRejectedValueOnce(error)
+      const failure = controller.deleteSession({ sessionId: root })
+      await expect(failure).rejects.toBeInstanceOf(RemoteError)
+      await expect(failure).rejects.toMatchObject({ ...expected, cause: error })
+    }
+    const unexpected = new Error('registry down')
+    deleteSession.mockRejectedValueOnce(unexpected)
+    await expect(controller.deleteSession({ sessionId: root })).rejects.toBe(unexpected)
   })
 
   it('pins only known unarchived Sessions and unpins idempotently', async () => {
@@ -488,6 +608,21 @@ describe('WorkspaceController follow', () => {
     }))
   })
 
+  it('reports Session deletion support in the baseline', async () => {
+    const { ctx } = await harness({ sessionDelete: true })
+    const abort = new AbortController()
+    const iterator = new WorkspaceFeed(ctx).follow(abort.signal)[Symbol.asyncIterator]()
+    try {
+      await expect(nextFrame(iterator)).resolves.toEqual({
+        type: 'baseline',
+        value: { items: [], environments: [], archivedSessionIds: [], pinnedSessionIds: [], capabilities: { sessionDelete: true } },
+      })
+    } finally {
+      abort.abort()
+      await iterator.return?.()
+    }
+  })
+
   it('rejects a committed Workspace record that names a missing environment', async () => {
     const { ctx, root } = await harness()
     const existing = await ctx.workspaceRegistry.create(stageDir(root, 'existing'))
@@ -578,7 +713,7 @@ describe('WorkspaceController follow', () => {
     const iterator = controller.follow(abort.signal)[Symbol.asyncIterator]()
     await expect(nextFrame(iterator)).resolves.toEqual({
       type: 'baseline',
-      value: { items: [], environments: [], archivedSessionIds: [], pinnedSessionIds: [] },
+      value: { items: [], environments: [], archivedSessionIds: [], pinnedSessionIds: [], capabilities: { sessionDelete: false } },
     })
 
     // The environment of a new Workspace precedes the Workspace that names it.
@@ -687,6 +822,7 @@ describe('WorkspaceController follow', () => {
         environments: [expect.objectContaining({ environmentId: shown.workspace.defaultEnvironmentId })],
         archivedSessionIds: [],
         pinnedSessionIds: [shared.id],
+        capabilities: { sessionDelete: false },
       },
     })
 
@@ -803,6 +939,7 @@ describe('WorkspaceController follow', () => {
         environments: [viewOf(environments.require(kept.defaultEnvironmentId))],
         archivedSessionIds: [],
         pinnedSessionIds: [],
+        capabilities: { sessionDelete: false },
       },
     })
     // The lost Workspace's own change that follows sends nothing; the next frames are the kept Workspace's.
@@ -833,6 +970,7 @@ describe('WorkspaceController follow', () => {
         environments: [newer, older].map(workspace => viewOf(environments.require(workspace.defaultEnvironmentId))),
         archivedSessionIds: [],
         pinnedSessionIds: [],
+        capabilities: { sessionDelete: false },
       },
     })
 
@@ -863,6 +1001,7 @@ describe('WorkspaceController follow', () => {
         environments: [viewOf(environments.require(shown.defaultEnvironmentId))],
         archivedSessionIds: [],
         pinnedSessionIds: [],
+        capabilities: { sessionDelete: false },
       },
     })
 

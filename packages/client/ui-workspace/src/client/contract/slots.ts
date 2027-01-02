@@ -14,10 +14,10 @@ import type {
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar/client'
 import type { EmptyWorkspaceOwnerProps } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type {} from '@deepseek-ai/dsh-client-ui-layout/client'
-import type { SessionSearchResultItem } from '@deepseek-ai/dsh-api-session-controller/client'
+import type { SessionSearchFrame, SessionSearchStreamRequest } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { RemoteHostFacts } from '@deepseek-ai/dsh-api-remotes/client'
 import type {
-  EnvironmentResource, EnvironmentView, SessionActivity, WorkspaceId, WorkspaceView,
+  EnvironmentResource, EnvironmentView, SessionActivity, WorkspaceCreateRequest, WorkspaceId, WorkspaceView,
 } from '@deepseek-ai/dsh-api-workspace-controller/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { ShortcutCatalogEntry } from '@deepseek-ai/dsh-client-shortcuts/client'
@@ -71,9 +71,12 @@ export interface WorkspaceHeaderActionOwnerProps {
    * directory already is one, and a new Session opens in it. `busy` is true until the Host answers. One interaction
    * adds a workspace at a time, so a call is refused while the region's directory flow is open or a directory is
    * being adopted, whether or not `busy` has reached the action yet.
-   * @returns true once the Workspace was added and its Session requested. False in two cases: the Host refused the
-   *   directory, which the region's folder-error dialog shows without a retry; or the call was refused and changed
-   *   nothing, because another interaction is in progress or the region is not rendered. The promise never rejects.
+   * A directory inside the Host's installation directory first opens the region's installation-directory dialog,
+   * with Cancel in place of the retry, and the promise settles once the person answers.
+   * @returns true once the Workspace was added and its Session requested. False in three cases: the person declined
+   *   the installation-directory dialog; the Host refused the directory, which the region's folder-error dialog
+   *   shows without a retry; or the call was refused and changed nothing, because another interaction is in
+   *   progress or the region is not rendered. The promise never rejects.
    */
   addWorkspace: (path: string) => Promise<boolean>
 }
@@ -332,6 +335,10 @@ export type WorkspaceBrowserInjected = {
      * saw. Select the field the surface needs (`info => info.home`).
      */
     hostInfo: HostObservable<RemoteHostFacts>
+    /** Synced initial pause in milliseconds before repeating an incomplete search. */
+    searchRetryMs: HostObservable<number | undefined>
+    /** Synced upper bound in milliseconds between repeated incomplete-search requests. */
+    searchRetryMaxMs: HostObservable<number | undefined>
     workspaceShortcuts: HostObservable<WorkspaceShortcutState>
     shortcuts: HostObservable<readonly ShortcutCatalogEntry[]>
   }
@@ -352,14 +359,15 @@ export type WorkspaceBrowserInjected = {
   /** Open a real Session. */
   open: (sessionId: SessionId) => void
   /**
-   * Search current visible conversation messages. The Host fixes the result
-   * bound; `hasMore` means the query needs narrowing.
+   * Stream ranked Host content-search hits for one query: `matches` batches arrive best first,
+   * then one `done` frame. The Host fixes the result bound; `hasMore` means the query needs
+   * narrowing. Aborting `signal` ends the stream; a failure rejects iteration.
    */
   searchSessions: (
-    query: string,
+    request: SessionSearchStreamRequest,
     signal: AbortSignal,
-  ) => Promise<{ items: readonly SessionSearchResultItem[]; hasMore: boolean }>
-  /** Maximum number of merged rows rendered for one search. */
+  ) => AsyncIterable<SessionSearchFrame>
+  /** Number of merged rows revealed per page. */
   searchResultLimit: number
   /** Open the Session rename dialog (a row title double-click); the rename action entry raises the same request. */
   requestSessionRename: (sessionId: SessionId, currentTitle: string) => void
@@ -375,7 +383,7 @@ export type WorkspaceBrowserInjected = {
   /** Remove a Session from the registry-global archived set (the search results' restore button). */
   unarchiveSession: (sessionId: SessionId) => Promise<void>
   /** Adopt a picked host directory as a real Workspace before targeting a Session. */
-  createWorkspace: (input: { path: string }) => Promise<WorkspaceView>
+  createWorkspace: (input: WorkspaceCreateRequest) => Promise<WorkspaceView>
 }
 
 /** The browser's declared viewing store handle, shared with the row actions that write view state. */
@@ -412,6 +420,12 @@ export type RowToast =
   | { kind: 'defaultWorkspaceFailed' }
   | { kind: 'forkRequiresOpen'; sessionId: SessionId }
   | { kind: 'shortcutForkFailed'; reason: 'unavailable' | 'failed' }
+  /** A permanent Session deletion completed, or the Session was already gone. */
+  | { kind: 'sessionDeleted' }
+  /** A permanent Session deletion was refused because a member is still in use; nothing was deleted. */
+  | { kind: 'sessionDeleteBusy' }
+  /** A permanent Session deletion failed for any other reason. */
+  | { kind: 'sessionDeleteFailed' }
   /**
    * An explicit New Session request that failed. `message` is untranslated:
    * a Host refusal as `code: message` — the stable code stays in the copy so
@@ -496,6 +510,40 @@ export interface SessionArchiveConfirmInjected {
   stopAndArchiveSession: (sessionId: SessionId) => Promise<void>
 }
 
+/** Delete action share (menu row): the row only raises the confirmation; the dialog entry answers it. */
+export interface DeleteSessionInjected {
+  /** Ask for the delete confirmation of a Session. */
+  requestSessionDelete: (sessionId: SessionId) => void
+}
+
+/** A permanent deletion the delete action asked to confirm. */
+export interface SessionDeleteConfirmRequest {
+  /** Session to delete with its subagents and side conversations. */
+  sessionId: SessionId
+  /** The Session's trimmed title, empty when it has none; the dialog names it as its row does. */
+  title: string
+  /** Whether the Session is blank, which its row labels as a new Session. */
+  blank: boolean
+  /** Whether the Session is a side conversation; the dialog then names it as one and states that its source Session stays. */
+  sideConversation: boolean
+}
+
+/**
+ * Delete confirmation share: the pending request, its settlement, and the
+ * deletion the dialog starts. The dialog closes as soon as the deletion
+ * starts; its outcome is reported by a notice.
+ */
+export interface SessionDeleteConfirmInjected {
+  hooks: {
+    /** The confirmation asked for, until the dialog consumes or cancels it. */
+    deleteRequest: HostObservable<SessionDeleteConfirmRequest | null>
+  }
+  /** Consume or cancel the pending confirmation. */
+  settleSessionDelete: () => void
+  /** Start the permanent deletion of a Session; the outcome raises a notice. */
+  deleteSession: (sessionId: SessionId) => void
+}
+
 /** Fork action share. */
 export interface ForkSessionInjected {
   /** Fork a Session at its last completed turn; the child arrives through the Host list. */
@@ -568,6 +616,13 @@ export type SessionArchiveConfirmProps =
   & Omit<SessionArchiveConfirmInjected, 'hooks'>
   & PropsHooks<SessionArchiveConfirmInjected['hooks']>
 
+/** Props of the delete confirmation entry in `shell.overlay`. */
+export type SessionDeleteConfirmProps =
+  PropsRuntime<'shell.overlay'>
+  & PropsLocale<'workspace'>
+  & Omit<SessionDeleteConfirmInjected, 'hooks'>
+  & PropsHooks<SessionDeleteConfirmInjected['hooks']>
+
 /** Props of the existing overlay's keyed notice dispatcher. */
 export type RowToastProps =
   PropsRuntime<'shell.overlay'>
@@ -599,7 +654,7 @@ export type WorkspaceBrowserProps =
  */
 export type WorkspacePickerInjected = DirectoryPickingInjected & {
   /** Adopt a picked host directory as a real Workspace before targeting a Session. */
-  createWorkspace: (input: { path: string }) => Promise<WorkspaceView>
+  createWorkspace: (input: WorkspaceCreateRequest) => Promise<WorkspaceView>
 }
 
 /**
@@ -625,14 +680,25 @@ export type EditProjectDialogInjected = {
    */
   checkFolders: (resources: readonly EnvironmentResource[]) => void
   /**
+   * Ask the Host whether a folder is its installation directory or below it, where an application update
+   * replaces every file. Resolves false when it is not, and when the Host did not answer; never rejects.
+   */
+  insideInstallationDirectory: (path: string) => Promise<boolean>
+  /**
    * Save a Workspace's new name, the new resource list of its environment, or
    * both; an omitted field stays. `resources` is the complete list, the main
    * folder first. Resolves after the Host accepted every write and the local
-   * lists reflect them, and rejects with the failure the dialog shows.
+   * lists reflect them, and rejects with the failure the dialog shows. The Host
+   * refuses a list that adds a folder inside its installation directory as
+   * `workspace/installation-directory` unless `acceptInstallationDirectory` is set.
    */
   saveProject: (
     project: Pick<WorkspaceView, 'workspaceId' | 'defaultEnvironmentId'>,
-    change: { readonly title?: string; readonly resources?: readonly EnvironmentResource[] },
+    change: {
+      readonly title?: string
+      readonly resources?: readonly EnvironmentResource[]
+      readonly acceptInstallationDirectory?: boolean
+    },
   ) => Promise<void>
 }
 

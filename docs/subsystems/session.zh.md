@@ -570,13 +570,18 @@ interface Session {
   readonly currentBatchPublication: SessionEvent | undefined
 
   /**
-   * Append consecutive events together after validating every candidate and dispatch.
+   * Append consecutive events together after validating every candidate.
    * Observers read the complete committed log and final message surface.
    * Listener registration changes during publication take effect on the next append.
    * Persistence listeners retain their own durability rules.
    * @param inputs - event payloads and surface intents in commit order. An empty array records no events.
    * @returns immutable committed events in the same order.
-   * @throws if the Session cannot accept writes, including an empty append, or any candidate or synchronous dispatch validation fails.
+   * @throws if the Session cannot accept writes, including an empty append, or
+   *   any candidate fails validation. For a store-owned, announced Session,
+   *   every frozen candidate is checked synchronously through the owner
+   *   carrier's `session/before-append` bail before any member is written: the
+   *   first returned `Error` rejects the whole group, and an unexpected throw
+   *   propagates unchanged without changing the log.
    */
   append(inputs: readonly SessionEventInput[]): readonly SessionEvent[]
 
@@ -618,9 +623,13 @@ interface Session {
    *   copies each nested value once, so a stateful getter cannot supply one value
    *   to validation and another to storage. The event log is the durable source
    *   of truth, so a bad event fails at the append site rather than later during
-   *   a backend flush. A synchronous internal dispatch validation failure or an
-   *   append reentered while this acceptance/publication boundary is open also
-   *   rejects before the log changes.
+   *   a backend flush. For a store-owned, announced Session, the frozen
+   *   candidate is checked synchronously through the owner carrier's
+   *   `session/before-append` bail before the log changes: the first returned
+   *   `Error` rejects the append, and an unexpected throw propagates unchanged.
+   *   An append reentered while this acceptance/publication boundary is open
+   *   also rejects before the log changes. An array append checks every frozen
+   *   candidate first, so one rejection rejects the whole batch.
    */
   append<T extends SessionEventType>(
     type: T,
@@ -891,6 +900,11 @@ type ForkPlanner = (source: SessionObservation) => ForkPlan | Promise<ForkPlan>
 ```
 
 两个钩子都在子会话的 setup 内、其 Agent 发布之前运行，并收到子 Agent，其 Session 已持有继承的前缀。`beforePresetMount` 在安装模型选择和挂载 Agent preset 之前运行；`afterPresetMount` 在 preset 挂载其投影单元之后运行。钩子抛出异常会使 fork 失败：子会话仍是完整的已存储 Session，但不会被发布。
+
+<a id="session-deletion-set"></a>
+## 会话删除集合
+
+永久删除一个会话（[Workspace 子系统](workspace.zh.md#session-deletion)）时，也会删除只作为它的组成部分而存在的会话。删除集合从被请求删除的会话出发，沿 `SessionHeader.parentSession` 从每个成员传递地进入 `origin` 为 `subagent` 或 `side` 的子会话。普通 fork（包括在 `parentSession` 中仍记录来源的历史 fork）和 `rewind` 子会话不是成员：它们是独立的会话，fork 保留自己继承的历史副本。`subagent` 会话不能作为被请求删除的会话；它只随创建它的会话一起删除。
 
 <a id="session-data"></a>
 
@@ -1262,14 +1276,14 @@ resolveAgent(sessionId: SessionId): Promise<ApiSessionAgentResult>
 @Remote('list') async list(_request: SessionListRequest, signal: AbortSignal): Promise<SessionListValue>
 
 /**
- * Search visible Session content without resuming an Agent. A non-owner
- * receives only the hits whose Session `allows()` admits; `hasMore`
- * describes the bounded result before that filtering.
- * @param request - literal message-content query.
- * @param signal - cancellation for list and search reads.
- * @returns authorized bounded Session search results.
+ * Stream ranked Session search hits as the index finds them, without resuming an Agent. A
+ * non-owner receives only the hits whose Session `allows()` admits; `hasMore` describes the
+ * bounded result before that filtering.
+ * @param request - search text, archived-Session choice, and follow-up `expanded`, `seen`, and `continuation` options.
+ * @param signal - cancellation owned by the Remote stream carrier.
+ * @returns authorized `matches` batches followed by one `done` frame.
  */
-@Remote('search') async search(request: SessionSearchRequest, signal: AbortSignal): Promise<SessionSearchValue>
+@Remote({ mode: 'stream' }) async *searchStream(request: SessionSearchStreamRequest, signal: AbortSignal): AsyncIterable<SessionSearchFrame>
 
 /**
  * Create one ordinary Session for a new conversation, reusing the named blank Session while it is reusable.
@@ -1424,7 +1438,7 @@ forkSession(sessionId: SessionId, plan: ForkPlanner): Promise<SessionForkValue>
 @Remote({ mode: 'stream' }) async *control(signal: AbortSignal): AsyncIterable<SessionControlFrame>
 ```
 
-Types: [SessionId](core.zh.md) · [SessionSearchRequest](session-query.zh.md)
+Types: [SessionId](core.zh.md)
 
 Source: [`packages/api/session-controller/src/index.ts`](../../packages/api/session-controller/src/index.ts)
 
@@ -1629,7 +1643,7 @@ Source: [`packages/core/session/src/store.ts`](../../packages/core/session/src/s
 
 ### `ctx.sidechat` — `SidechatController`
 
-Register the `sideConversations` projection and `sidechat:policy` prompt section, and record each side conversation on its source upon its first post-fork turn, user message, logged command, compaction, or admitted user prompt so unused side tabs stay out of the source's Session panel until used. A resident source receives the record at once; a cold source is resumed through the Session Controller first, as the next prompt to it would. A source that already lists the side conversation is left alone, and a source that cannot be resumed is logged while the side conversation stays unlisted. Unload stops new `fork`, `archiveUnused`, and `session/event` admissions, drains in-flight forks and pending source records, and releases the projection last.
+Register the `sideConversations` projection and `sidechat:policy` prompt section, and record each side conversation on its source upon its first post-fork turn, user message, logged command, compaction, or admitted user prompt so unused side tabs stay out of the source's Session panel until used. A resident source receives the record at once; a cold source is resumed through the Session Controller first, as the next prompt to it would. A source that already lists the side conversation is left alone, and a source that cannot be resumed is logged while the side conversation stays unlisted. Unload stops new `fork`, `deleteUnused`, and `session/event` admissions and drains in-flight forks, deletions, and pending source records before releasing the projection.
 
 ```ts cordis-catalog
 /**
@@ -1644,11 +1658,13 @@ Register the `sideConversations` projection and `sidechat:policy` prompt section
 @Remote('fork') fork(request: SidechatForkRequest): Promise<SidechatForkValue>
 
 /**
- * Silently archive a side conversation when its post-fork Host log contains no usage event.
+ * Permanently delete a side conversation when its post-fork Host log contains no usage event; an archived side
+ * conversation, a backend without Session deletion, and a side conversation that is not released in time or that
+ * another process holds are left as they are.
  * @param request - side conversation Session identity.
- * @returns whether the side conversation was archived.
+ * @returns whether the side conversation was deleted.
  */
-@Remote('archiveUnused') archiveUnused(request: SidechatArchiveUnusedRequest): Promise<SidechatArchiveUnusedValue>
+@Remote('deleteUnused') deleteUnused(request: SidechatDeleteUnusedRequest): Promise<SidechatDeleteUnusedValue>
 ```
 
 Source: [`packages/experimental/client-ui-sidechat/src/index.ts`](../../packages/experimental/client-ui-sidechat/src/index.ts)
@@ -1681,11 +1697,12 @@ Source: [`packages/api/session-controller/src/types.ts`](../../packages/api/sess
 
 #### `api-session/added` — emit
 
-A Session became visible or its Agent was created or disposed. Consumers upsert the summary and replace its current running and availability state.
+A Session became visible, its Agent was created or disposed, or it left the Host registry while storage still holds it, which lists it as a cold row. Consumers upsert the summary and replace its current running and availability state.
 
 ```ts cordis-catalog
 /**
- * A Session became visible or its Agent was created or disposed.
+ * A Session became visible, its Agent was created or disposed, or it left the
+ * Host registry while storage still holds it, which lists it as a cold row.
  * Consumers upsert the summary and replace its current running and availability state.
  * @mode emit
  * @param summary - current list row for the Session.
@@ -1719,11 +1736,13 @@ Source: [`packages/api/session-controller/src/types.ts`](../../packages/api/sess
 
 #### `api-session/removed` — emit
 
-A Session left the live Host registry.
+A Session is gone for clients: its stored history was permanently deleted, or it left the Host registry without a listable stored record. Clients drop the row in every case, including a durable subagent row.
 
 ```ts cordis-catalog
 /**
- * A Session left the live Host registry.
+ * A Session is gone for clients: its stored history was permanently deleted,
+ * or it left the Host registry without a listable stored record. Clients drop
+ * the row in every case, including a durable subagent row.
  * @mode emit
  * @param sessionId - removed Session identity.
  */
@@ -1757,6 +1776,35 @@ Source: [`packages/api/session-controller/src/types.ts`](../../packages/api/sess
 <a id="session-events"></a>
 
 ### `session/*` events
+
+<a id="sessionbefore-append--bail"></a>
+
+#### `session/before-append` — bail
+
+Synchronous admission check before an append changes the log or surface. Listeners run in registration order with the next deeply frozen candidate; the first `Error` wins and rejects the append, while an unexpected throw propagates unchanged. Returning `undefined` accepts the candidate. An array append checks every frozen candidate before writing any member, so one rejection rejects the whole group. Detachment requested during dispatch is deferred through publication. Scope-filtered dispatch (`@deepseek-ai/dsh-scope`): agent-scoped listeners receive only candidates for sessions entered through that agent's context.
+
+```ts cordis-catalog
+/**
+ * Synchronous admission check before an append changes the log or surface.
+ * Listeners run in registration order with the next deeply frozen candidate;
+ * the first `Error` wins and rejects the append, while an unexpected throw
+ * propagates unchanged. Returning `undefined` accepts the candidate.
+ * An array append checks every frozen candidate before writing any member,
+ * so one rejection rejects the whole group. Detachment requested during
+ * dispatch is deferred through publication.
+ * Scope-filtered dispatch (`@deepseek-ai/dsh-scope`): agent-scoped listeners
+ * receive only candidates for sessions entered through that agent's context.
+ * @param session - the session that would receive the candidate.
+ * @param event - the frozen candidate at its prospective sequence number.
+ * @returns the first rejection, or undefined to accept.
+ * @mode bail
+ */
+'session/before-append'(this: Scoped<Session>, session: Session, event: SessionEvent): Error | undefined
+```
+
+Types: [Scoped](scope.zh.md)
+
+Source: [`packages/core/session/src/index.ts`](../../packages/core/session/src/index.ts)
 
 <a id="sessioncreated--emit"></a>
 

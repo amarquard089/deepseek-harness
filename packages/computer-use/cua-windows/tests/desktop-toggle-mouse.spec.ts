@@ -1,4 +1,4 @@
-/** Opt-in real Windows mouse-button toggles through the native helper. */
+/** Opt-in Windows foreground and input checks through the native helper. */
 import { randomUUID } from 'node:crypto'
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { createInterface } from 'node:readline'
@@ -16,6 +16,7 @@ const fixturePath = process.env.DSH_CUA_DESKTOP_TEST_FIXTURE
 const Counts = z.object({ left: z.number().int(), right: z.number().int(), middle: z.number().int() })
 const FixtureState = z.object({
   window: z.string(), foreground: z.string(),
+  minimized: z.boolean(), visible: z.boolean(),
   text: z.string(),
   cursor: z.object({ x: z.number().int(), y: z.number().int() }),
   inputEvents: z.array(z.string()),
@@ -69,6 +70,48 @@ async function releaseAndClose(fixture: Fixture): Promise<void> {
 }
 
 it.skipIf(process.platform !== 'win32' || !helperPath || !fixturePath)(
+  'reports only confirmed foreground windows and continues after the activation wait expires', async ({ onTestFinished, signal }) => {
+    const fixture = fixtureProcess(fixturePath!)
+    onTestFinished(() => releaseAndClose(fixture))
+    const { state: { window: windowId } } = await fixture.read(Initial)
+    const ctx = new Context()
+    onTestFinished(() => ctx.fiber.dispose())
+    await ctx.use(LocalSubprocessRuntime)
+    const config = { ...Config({}), helperPath: helperPath!, cwd: process.cwd() }
+    const runtime = new WindowsNativeRuntime(ctx, config.pollIntervalMs, 'pipe')
+    onTestFinished(() => runtime.dispose())
+    const client = new NativeClient(ctx, config, () => runtime.connect(config))
+    onTestFinished(() => client.dispose())
+    const { appHandle } = App.parse(await client.request('getApp', { selector: fixturePath! }, signal))
+    const target = { appHandle, windowId }
+    const activate = () => client.request('activate', target, signal)
+    const inspect = () => fixture.command('inspect', FixtureState)
+    const shown = { minimized: false, visible: true }
+    await client.request('listWindows', { appHandle }, signal)
+    expect(await fixture.command('hide', FixtureState)).toMatchObject({ visible: false })
+    expect(await client.request('activate', { appHandle }, signal)).toMatchObject({ dispatched: true })
+    await expect.poll(inspect).toMatchObject(shown)
+    await expect.poll(async () => (await fixture.command('focus', FixtureState)).foreground).toBe(windowId)
+    expect(await activate()).toMatchObject({ windowId, foregroundChanged: false })
+
+    const sibling = await fixture.command('sibling', FixtureState)
+    expect(sibling.foreground).toBe(sibling.window)
+    expect(await activate()).toMatchObject({ dispatched: true })
+    expect(await fixture.command('minimize', FixtureState)).toMatchObject({ minimized: true })
+    expect(await activate()).toMatchObject({ dispatched: true })
+    await expect.poll(inspect).toMatchObject(shown)
+
+    await fixture.command('disable', FixtureState)
+    await expect(activate()).rejects.toMatchObject({ code: 'FOREGROUND_DENIED' })
+    await fixture.command('enable', FixtureState)
+    expect(await fixture.command('offscreen', z.object({ offscreen: z.boolean() }))).toEqual({ offscreen: true })
+    const unconfirmed = await activate()
+    expect(unconfirmed).toMatchObject({ dispatched: true })
+    expect(unconfirmed).not.toHaveProperty('windowId')
+    await expect(client.request('getCapabilities', {}, signal)).resolves.toMatchObject({ sessionLocked: false })
+  }, 60_000)
+
+it.skipIf(process.platform !== 'win32' || !helperPath || !fixturePath)(
   'holds Windows keys and buttons through the helper and releases owned input in dispatch order',
   async ({ onTestFinished, signal }) => {
     const fixture = fixtureProcess(fixturePath!)
@@ -95,7 +138,7 @@ it.skipIf(process.platform !== 'win32' || !helperPath || !fixturePath)(
     expect(focused.foreground, 'Windows denied foreground to the private fixture').toBe(focused.window)
     expect(focused.buttons).toBe('None')
 
-    await ctx.plugin(LocalSubprocessRuntime)
+    await ctx.use(LocalSubprocessRuntime)
     const nativeRuntime = new WindowsNativeRuntime(ctx, 25, 'pipe')
     cleanups.push(() => nativeRuntime.dispose())
     const native = new NativeClient(ctx, { ...Config({}), helperPath: helperPath!, cwd: process.cwd() },
@@ -255,7 +298,7 @@ it.skipIf(process.platform !== 'win32' || !helperPath || !fixturePath)(
     await expect.poll(async () => (await fixture.command('focus', FixtureState)).foreground,
       { timeout: 30_000 }).toBe(initial.state.window)
     const { cursor } = await fixture.command('pointer', FixtureState)
-    await ctx.plugin(LocalSubprocessRuntime)
+    await ctx.use(LocalSubprocessRuntime)
     const runtime = new WindowsNativeRuntime(ctx, 25, 'pipe')
     onTestFinished(() => runtime.dispose())
     const connect = (history: number | 'off' = 30_000, inputGap = Config({}).inputGap,

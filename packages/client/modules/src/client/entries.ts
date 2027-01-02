@@ -37,8 +37,7 @@ interface ModuleIndex {
   prune(roots: Iterable<string>): void
 }
 
-/** Numeric values mirror Cordis's const enum, which bundle loaders cannot import as a runtime object. */
-const ACTIVE = 2 as FiberState.ACTIVE
+/** Numeric value mirrors Cordis's const enum, which bundle loaders cannot import as a runtime object. */
 const FAILED = 3 as FiberState.FAILED
 
 /** Revisions and requests identify desired code; URLs only select its immutable delivery resource. */
@@ -274,7 +273,9 @@ export class ClientEntries {
     await this.modules.import(id, '', {})
     if (!this.current(generation)) return
     await entry.refresh()
-    await entry.fiber?.await()
+    // An entry waiting for services stays installed; only a failed activation rejects the replacement.
+    const settled = await entry.fiber?.settle()
+    if (settled?.state === FAILED) throw settled.reason
     if (entry.fiber === undefined) throw new Error(`client-modules: ${id} import failed (see console)`)
     this.revisions.set(id, rev)
   }
@@ -324,14 +325,13 @@ export class ClientEntries {
     await loader.await()
     for (const [id, entry] of this.managed) {
       if (failures.some(failure => failure.id === id)) continue
-      if (entry.fiber?.state === ACTIVE) continue
-      try {
-        if (entry.fiber === undefined) throw new Error(`client-modules: ${id} import failed (see console)`)
-        await entry.fiber.await()
-        failures.push({ id, message: `client-modules: ${id} is waiting for activation` })
-      } catch (error) {
-        failures.push({ id, message: failureText(error) })
+      if (entry.fiber?.isReady) continue
+      if (entry.fiber === undefined) {
+        failures.push({ id, message: `client-modules: ${id} import failed (see console)` })
+        continue
       }
+      const settled = await entry.fiber.settle()
+      failures.push({ id, message: 'reason' in settled ? failureText(settled.reason) : `client-modules: ${id} is waiting for activation` })
     }
     this.index.prune([...loader.entries()].map(entry => entry.options.name))
     if (this.current(generation)) this.publish({ syncing: false, failures })

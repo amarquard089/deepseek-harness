@@ -63,6 +63,8 @@ export interface DockSurfaceProps {
    * slot, and nothing outside that embedder is expected to supply it.
    */
   readonly renderTabTitle?: TabRenderer
+  /** Subscribe to whether one tab holds unsaved changes, marked with a dot. Keep the same hook throughout the surface's lifetime. */
+  readonly useTabDirty?: (tabId: TabId) => boolean | undefined
   /** Whether the embedder popup is preparing or visible; suppresses tab tooltips. */
   readonly tabMenuOpen?: boolean | undefined
   /** Override the kit popup; the embedder owns rendering and dismissal. */
@@ -174,7 +176,7 @@ function sameSizes(a: readonly number[], b: readonly number[]): boolean {
 /** The split tree and the gestures over it. */
 function Surface({
   state, canSplit, canAddTab, canCloseTab, intents, labels, renderTab, renderTabTitle, renderTabMenuItems,
-  getTabTriggerProps, tabMenuOpen, chrome, onRoom,
+  useTabDirty, getTabTriggerProps, tabMenuOpen, chrome, onRoom,
   draw,
   dropZones = 'edges', minPaneFraction = MIN_PANE_FRACTION, hideSplitWhenBlocked = false,
 }: DockSurfaceProps & { readonly draw: (callbacks: PaneCallbacks, preview: SizePreview | undefined) => ReactNode }): ReactNode {
@@ -254,6 +256,7 @@ function Surface({
             const target = hitTest(root, released.clientX, released.clientY, tabId, canSplit, fits, dropZones)
             if (target === undefined) {
               if (containsPoint(root.getBoundingClientRect(), released.clientX, released.clientY)) return
+              if (intents.dropOutside?.(tabId, released.clientX, released.clientY)) return
               intents.floatTab(tabId, floatRectAt(released.clientX, released.clientY, FLOAT_DEFAULT_SIZE))
               return
             }
@@ -302,6 +305,7 @@ function Surface({
     renderTab,
     renderTabTitle,
     renderTabMenuItems,
+    useTabDirty,
     getTabTriggerProps, tabMenuOpen,
     chromePaneId: topRightPaneId(state),
     chrome,
@@ -327,7 +331,7 @@ export type DockLayoutProps = DockSurfaceProps & TabRetention
 
 /**
  * Render one pane or two horizontal panes, and their floats, in one stable content tree.
- * @param props - layout, gestures and lazy body-retention policy.
+ * @param props - layout, gestures and body-retention policy.
  * @returns the layout; the containing ancestors must not establish a fixed-position containing block.
  *   They may clip `overflow`, which does not reach the fixed-position floats.
  */

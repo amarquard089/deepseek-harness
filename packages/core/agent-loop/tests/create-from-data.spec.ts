@@ -34,9 +34,10 @@ async function loop(persistent = false) {
   if (persistent) {
     const root = await mkdtemp(join(tmpdir(), 'dsh-create-from-data-'))
     roots.push(root)
-    await ctx.plugin(JsonlSessionPersistence, { root, compression: 'none' })
+    await ctx.use(JsonlSessionPersistence, { root, compression: 'none' })
   }
-  const factory = await ctx.plugin(AgentLoop, {})
+  const factory = ctx.use(AgentLoop, {})
+  await factory
   return { ctx, factory }
 }
 
@@ -135,7 +136,7 @@ describe('Agent startup from Session data', () => {
     expect(warn).toHaveBeenCalledWith(expect.stringMatching(/"taken".*close failed/))
   })
 
-  it.each(['agentLoop.create', 'agents.create', 'agents.resume'] as const)('keeps a %s preparation failure when closing acquired data also fails', async (entry) => {
+  it.each(['agents.create', 'agents.resume'] as const)('keeps a %s preparation failure when closing acquired data also fails', async (entry) => {
     const { ctx } = await loop(true)
     const sessionId = id(`failed-${entry}`)
     const data = await ctx.sessionData.create(buildSessionHeader(sessionId))
@@ -147,11 +148,9 @@ describe('Agent startup from Session data', () => {
     const warn = vi.spyOn(ctx.logger, 'warn').mockImplementation(() => undefined)
     const close = vi.spyOn(data, 'close').mockRejectedValue(new Error('close failed'))
     try {
-      let start: () => Promise<unknown>
-      if (entry === 'agentLoop.create') start = () => ctx.agentLoop.create(sessionId)
-      else if (entry === 'agents.create') start = () => ctx.agents.create({ sessionId })
-      else start = () => ctx.agents.resume({ resumeSessionId: sessionId })
-      const pending = start()
+      const pending = entry === 'agents.create'
+        ? ctx.agents.create({ sessionId })
+        : ctx.agents.resume({ resumeSessionId: sessionId })
       await expect(pending).rejects.toBe(failure)
       expect(close).toHaveBeenCalledOnce()
       expect(warn).toHaveBeenCalledWith(expect.stringContaining(`"${sessionId}"`))
@@ -227,7 +226,8 @@ describe('Agent startup from Session data', () => {
       return handle
     })
     let ownerCtx = ctx
-    const owner = await ctx.plugin(Object.assign((inner: Context) => { ownerCtx = inner }, { inject: ['agents'] }))
+    const owner = ctx.use(Object.assign((inner: Context) => { ownerCtx = inner }, { inject: ['agents'] }))
+    await owner
     const starting = ownerCtx.agents.create({ sessionId, signal: caller.signal })
     const result = starting.catch((error: unknown) => error)
     try {

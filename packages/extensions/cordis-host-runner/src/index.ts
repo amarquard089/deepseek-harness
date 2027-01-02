@@ -12,7 +12,7 @@ import z from '@deepseek-ai/schemastery'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
-declare module '@deepseek-ai/dsh-llm' {
+declare module '@deepseek-ai/dsh-llm/types' {
   interface MessageSourceMap {
     'cordis-host-runner': { kind: 'cordis-host-runner' }
   }
@@ -930,11 +930,11 @@ export class DynamicCordisRunnerService extends TypertRemoteService {
           ? 'the Host half returned `undefined` — did you forget `return`?'
           : 'the Host half must return a Plugin function or an object with apply(ctx)')
       }
-      run.fiber = await startHostHalf(
+      run.fiber = (await startHostHalf(
         this.requireGroup(),
         evaluated,
         (error) => { this.steerGuardFailure(plugin, run, 'Host', errorDetails(error)) },
-      )
+      )).fiber
       return undefined
     } catch (error) {
       for (const dispose of run.handlerDisposers.splice(0)) dispose()
@@ -1260,7 +1260,7 @@ export class DynamicCordisRunnerService extends TypertRemoteService {
   }
 
   private requireGroup(): Fiber {
-    this.group ??= this.rootCtx.plugin({ name: 'cordis-dynamic', apply: () => {} })
+    this.group ??= this.rootCtx.use({ name: 'cordis-dynamic', apply: () => {} })
     return this.group
   }
 }

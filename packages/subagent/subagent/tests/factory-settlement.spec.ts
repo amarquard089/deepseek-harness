@@ -1,8 +1,8 @@
 import { expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import AgentLoop from '@deepseek-ai/dsh-agent-loop'
-import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
-import type { SessionId, Session, SessionEvent } from '@deepseek-ai/dsh-session'
+import { createTestAgent, mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
+import type { SessionId } from '@deepseek-ai/dsh-session'
 import SubagentRuntime from '../src/index.ts'
 import * as SubagentSpawn from '@deepseek-ai/dsh-subagent-spawn-in-process'
 import { mountWorkingDirectoryFixture } from './working-directory-fixture.ts'
@@ -17,12 +17,13 @@ it.each([false, true])('settles an activation after factory unload with queue-cl
   const flushing = Promise.withResolvers<undefined>()
   try {
     await mountAgentLoopTestDependencies(ctx)
-    const loop = await ctx.plugin(AgentLoop, {})
+    const loop = ctx.use(AgentLoop, {})
+    await loop
     await mountWorkingDirectoryFixture(ctx)
-    await ctx.plugin(SubagentRuntime)
-    await ctx.plugin(SubagentSpawn, { providerName: 'spawn' })
+    await ctx.use(SubagentRuntime)
+    await ctx.use(SubagentSpawn, { providerName: 'spawn' })
     ctx.llm.registerAdapter(['mock'], new MockAdapter([textResponse('answer')]))
-    const parent = await ctx.agentLoop.create(brandString<SessionId>('factory-unload-parent'), { provider: 'mock', model: 'mock' })
+    const parent = await createTestAgent(ctx, brandString<SessionId>('factory-unload-parent'), { provider: 'mock', model: 'mock' })
     ctx.on('session/flush', async (session) => {
       if (session.header.origin !== 'subagent') return
       flushing.resolve(undefined)
@@ -40,11 +41,9 @@ it.each([false, true])('settles an activation after factory unload with queue-cl
     ctx.on('subagent/end', ended)
     const child = ctx.agents.get(started.childId)!
     if (rejectQueueClear) child.inject(createUserMessage({ content: [{ type: 'text', text: 'pending' }], source: { kind: 'user' } }))
-    const rejectClear = ctx.on('internal/dispatch', (_mode, name, args) => {
-      if (name !== 'session/event') return
-      const [session, event] = args as [Session, SessionEvent]
+    const rejectClear = ctx.on('session/before-append', (session, event) => {
       if (rejectQueueClear && session === child.session && event.type === 'agent/inbox/spliced' && (event.data.removedCount ?? 0) > 0) {
-        throw new Error('queue clear rejected')
+        return new Error('queue clear rejected')
       }
     })
     await loop.dispose()

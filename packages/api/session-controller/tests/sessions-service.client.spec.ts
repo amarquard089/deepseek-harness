@@ -6,7 +6,7 @@ import type { SessionId } from '@deepseek-ai/dsh-api-remotes/client'
 import type { SessionReference } from '../src/client/contract/sessions.ts'
 import { RemoteError } from '@deepseek-ai/dsh-typert-protocol'
 import { brandString } from '@deepseek-ai/dsh-brand'
-import type { LlmAttemptId } from '@deepseek-ai/dsh-llm'
+import type { LlmAttemptId } from '@deepseek-ai/dsh-llm/types'
 import { RemoteStreamCarrierError } from '@deepseek-ai/dsh-api-gateway/client'
 import { SESSION_FORMAT_VERSION, SessionSeq } from '@deepseek-ai/dsh-session/types'
 import { ok, streamHandle, type RemoteMock } from '@deepseek-ai/dsh-remote-mock'
@@ -15,6 +15,7 @@ import { ClientSessions, SessionCreateError, SessionForkError } from '../src/cli
 import { scopeOf } from '../src/client/scope.ts'
 import type {
   SessionAssistantStreamBaseline, SessionFollowFrame, SessionFollowRequest, SessionHistoryRecord,
+  SessionSearchFrame,
 } from '../src/types.ts'
 import { FOLLOW, err, followScript, followSnapshot, sessionWorld } from './remote/session.client.ts'
 
@@ -148,7 +149,7 @@ describe('list store projection', () => {
     expect(session.workingDirectory()).toBe('/original')
   })
 
-  it('keeps a retained Session subscribed to its projections across removal and re-addition', async ({ bench }) => {
+  it('keeps a retained Session subscribed to its projections across an Agent release and re-addition', async ({ bench }) => {
     const b = bench()
     const id = sid('s1')
     const project = (key: string, val: string | { id: string; cwd: string }, seq: number): void => {
@@ -162,10 +163,11 @@ describe('list store projection', () => {
     expect(session.executionWorkingDirectory()).toBe('/remote-old')
     const notified = vi.fn()
     const unsubscribe = session.projections.faceOf('workingDirectory').subscribe(notified)
-    b.svc.handleSessionRemoved(id)
+    b.svc.handleSessionAdded({ agentAvailable: false, sessionId: id, updatedAt: 1, running: false, blank: false, cwd: '/project' })
     await Promise.resolve()
-    expect(session.getSnapshot().removed).toBe(true)
+    expect(session.getSnapshot().removed).toBe(false)
     expect(session.projections.faceOf('workingDirectory').getSnapshot()).toBeUndefined()
+    expect(session.executionWorkingDirectory()).toBe('/project')
     notified.mockClear()
     b.svc.handleSessionAdded({
       agentAvailable: true, sessionId: id, updatedAt: 2, running: false, blank: false, cwd: '/project',
@@ -187,7 +189,7 @@ describe('list store projection', () => {
     unsubscribe()
   })
 
-  it('deletes the emptied projections of a removed Session when its last reference is released', async ({ bench }) => {
+  it('drops the projections of a deleted Session that a reference still retains', async ({ bench }) => {
     const b = bench()
     const id = sid('s1')
     await feedList(b, [{ id, projections: { workingDirectory: '/checkout' } }])
@@ -195,7 +197,7 @@ describe('list store projection', () => {
     await reference.ready
     b.svc.handleSessionRemoved(id)
     await Promise.resolve()
-    expect(b.svc.list.getSnapshot().projectionsBySession[id]?.values).toEqual({})
+    expect(b.svc.list.getSnapshot().projectionsBySession[id]).toBeUndefined()
     reference.release()
     expect(b.svc.list.getSnapshot().projectionsBySession[id]).toBeUndefined()
   })
@@ -267,26 +269,26 @@ describe('list store projection', () => {
   })
 })
 
-describe('search', () => {
-  it('delegates transient content search without changing the list snapshot', async ({ bench }) => {
+describe('searchStream', () => {
+  it('streams transient content hits without changing the list snapshot', async ({ bench }) => {
     const b = bench()
     await feedList(b, [{ id: 's1' }])
     const before = b.svc.list.getSnapshot()
-    b.mock.remote.session.search.mockResolvedValue(ok({
-      items: [{ sessionId: sid('s1'), snippet: 'matching excerpt' }],
-      hasMore: false,
-    }))
-    const signal = new AbortController().signal
-    const call = vi.spyOn(b.mock.rpc, 'call')
-
-    await expect(b.svc.search('needle', signal)).resolves.toEqual({
-      ok: true,
-      value: {
-        items: [{ sessionId: 's1', snippet: 'matching excerpt' }],
-        hasMore: false,
-      },
+    const frames: SessionSearchFrame[] = [
+      { type: 'matches', items: [{ sessionId: sid('s1'), field: 'title', snippet: 'matching excerpt', highlights: [] }] },
+      { type: 'done', hasMore: false, available: true, complete: true },
+    ]
+    const requests: unknown[] = []
+    b.mock.stream('session/searchStream', ([request], stream) => {
+      requests.push(request)
+      for (const frame of frames) stream.push(frame)
+      stream.end()
     })
-    expect(call.mock.calls.find(([, endpoint]) => endpoint === 'session/search')?.[3]).toBe(signal)
+    const received: SessionSearchFrame[] = []
+    for await (const frame of b.svc.searchStream({ query: 'needle' }, new AbortController().signal)) received.push(frame)
+
+    expect(received).toEqual(frames)
+    expect(requests).toEqual([{ query: 'needle' }])
     expect(b.svc.list.getSnapshot()).toBe(before)
   })
 })
@@ -677,7 +679,7 @@ describe('scope tree', () => {
 describe('Agent scope disposal lifecycle', () => {
   it('root disposal runs Agent scope effects', async ({ bench }) => {
     const b = bench()
-    const readiness = b.ctx.plugin(() => undefined)
+    const readiness = b.ctx.use(() => undefined)
     await readiness
     b.svc.handleSessionAdded({ agentAvailable: true,
       sessionId: sid('live'), updatedAt: 1, running: false, blank: true,
@@ -686,7 +688,7 @@ describe('Agent scope disposal lifecycle', () => {
     using reference = b.svc.retainAgentScope(sid('live'))
     const scoped = reference.binding.ctx
     if (scoped === undefined) throw new Error('fixture Agent Context was not minted')
-    await scoped.fiber.await()
+    await scoped.fiber
     const scopeDisposed = vi.fn()
     scoped.effect(() => scopeDisposed, 'fixture Agent scope effect')
     await b.ctx.fiber.dispose()
@@ -744,7 +746,7 @@ describe('Agent scope disposal lifecycle', () => {
         }),
       })
     })
-    const readiness = b.ctx.plugin(() => undefined)
+    const readiness = b.ctx.use(() => undefined)
     await readiness
     await feedList(b, [{ id: 's1' }])
     using _reference = b.svc.retain(sid('s1'), { source: 'controllerOperation' })
@@ -811,7 +813,7 @@ describe('Agent scope disposal lifecycle', () => {
         }),
       })
     })
-    const readiness = b.ctx.plugin(() => undefined)
+    const readiness = b.ctx.use(() => undefined)
     await readiness
     const sessionIds = Array.from({ length: 24 }, (_, index) => sid(`load-${String(index)}`))
     const retained = sessionIds.at(-1)

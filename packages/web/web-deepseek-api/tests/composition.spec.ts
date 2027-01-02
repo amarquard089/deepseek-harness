@@ -17,7 +17,7 @@ import * as Official from '@deepseek-ai/dsh-llm-deepseek-api-key'
 import DeepSeekAuth from '@deepseek-ai/dsh-deepseek-auth'
 import WebRuntime from '@deepseek-ai/dsh-web'
 import * as webApiPlugin from '@deepseek-ai/dsh-web-deepseek-api'
-import { accountStub } from '../../../account/deepseek-account/tests/account-stub.ts'
+import { registerAccountSource } from '../../../account/deepseek-auth/tests/account-source.ts'
 
 const cleanups: Array<() => Promise<void>> = []
 
@@ -91,9 +91,9 @@ async function bootComposition(
     }
     host.loader.internal = modules
     host.provide('launchEnvironment', createLaunchEnvironmentSnapshot([{ source: 'process', values: environment }]))
-    host.provide('deepseekAccount', accountStub({
+    registerAccountSource(host, {
       token: () => 'account-token', ...account.signedOut === undefined ? {} : { signedOut: account.signedOut },
-    }))
+    })
   })
   cleanups.push(async () => { await ctx.fiber.dispose() })
   const sent = (): Sent[] => fetchMock.mock.calls.flatMap(([endpoint, init]) => {
@@ -122,6 +122,16 @@ describe('web-deepseek-api over the real model routes', () => {
     expect(sent()).toEqual([
       { endpoint: 'https://internal.deepseek.test/v1/tools/search', authorization: 'Bearer chat-key', token: null },
       { endpoint: 'https://internal.deepseek.test/v1/tools/fetch', authorization: 'Bearer chat-key', token: null },
+    ])
+  })
+
+  it('serves an image search through the seam with the credential and endpoint of text search', async () => {
+    const { ctx, sent } = await bootComposition({}, {
+      DEEPSEEK_API_KEY: 'chat-key', DEEPSEEK_BASE_URL: 'https://internal.deepseek.test/anthropic',
+    })
+    await expect(ctx.web.searchImages({ query: 'q' })).resolves.toEqual({ sources: [], truncated: false })
+    expect(sent()).toEqual([
+      { endpoint: 'https://internal.deepseek.test/v1/tools/search', authorization: 'Bearer chat-key', token: null },
     ])
   })
 

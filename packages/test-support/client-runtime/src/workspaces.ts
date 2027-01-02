@@ -117,6 +117,17 @@ export class TestWorkspaces implements IWorkspaces {
   }
 
   /**
+   * Ask the fake Host whether a directory is inside its installation directory (recorded).
+   * @param path - directory to ask about.
+   * @returns false unless a test stub answers otherwise: the fake Host has no installation directory.
+   */
+  async insideInstallationDirectory(path: string): Promise<boolean> {
+    this.calls.push({ method: 'insideInstallationDirectory', args: [path] })
+    const stub = this.stubs.get('insideInstallationDirectory')
+    return stub === undefined ? false : await (stub(path) as Promise<boolean>)
+  }
+
+  /**
    * Replace an environment's resources (recorded). The default replaces them in the environments feed.
    * @param environmentId - environment to change.
    * @param resources - the complete new list of resources, the main directory first.
@@ -244,6 +255,20 @@ export class TestWorkspaces implements IWorkspaces {
       draft.pinnedSessionIds = draft.pinnedSessionIds.filter(id => !added.includes(id))
     })
     return added
+  }
+
+  /**
+   * Permanently delete a session (recorded). The default resolves with the
+   * session alone and changes no list state: in production the Session list,
+   * not this snapshot, drops deleted sessions.
+   * @param sessionId - session to delete.
+   * @returns the deleted session ids.
+   */
+  async deleteSession(sessionId: SessionId): Promise<readonly SessionId[]> {
+    this.calls.push({ method: 'deleteSession', args: [sessionId] })
+    const stub = this.stubs.get('deleteSession')
+    if (stub !== undefined) return await (stub(sessionId) as Promise<readonly SessionId[]>)
+    return [sessionId]
   }
 
   /**

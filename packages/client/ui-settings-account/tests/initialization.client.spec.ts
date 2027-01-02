@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 /** Account state updates continue after default-model initialization refuses. */
 import { expect, it, vi, afterEach } from 'vitest'
+import { Context } from '@deepseek-ai/cordis'
 import type { AccountView, SignInAttemptId } from '@deepseek-ai/dsh-deepseek-account/types'
 import { apply, type AccountSectionInjected } from '../src/client/index.ts'
 
@@ -25,7 +26,6 @@ it.each(['accepted', 'refused', 'disconnected', 'pending'] as const)('initialize
     status: 'credential-stored', links, attempt: { id: 'login' as SignInAttemptId, phase: 'succeeded' },
   }
   const frames: AccountView[] = [signedIn, signedIn, signedIn, { status: 'signed-out', links, attempt: null }]
-  const getNotifications = vi.fn(async () => ({ ok: true, value: null }))
   const disposers: (() => void)[] = []
   let operations: AccountSectionInjected | undefined
   const ctx = {
@@ -46,7 +46,7 @@ it.each(['accepted', 'refused', 'disconnected', 'pending'] as const)('initialize
         return () => {}
       },
     },
-    reflect: { provide: () => () => {} },
+    [Context.services]: { provide: () => () => {} },
     remoteAccess: {
       whenAccess: (_action: string, install: () => (() => void) | Iterable<() => void> | undefined) => {
         const effect = install()
@@ -58,8 +58,7 @@ it.each(['accepted', 'refused', 'disconnected', 'pending'] as const)('initialize
     remote: {
       $on: () => () => {},
       models: { initializeDefaultModel },
-      account: { getProfile: async () => ({ ok: true, value: null }), getBalance: async () => ({ ok: true, value: null }),
-        getNotifications },
+      account: { getProfile: async () => ({ ok: true, value: null }), getBalance: async () => ({ ok: true, value: null }) },
       $stream: () => ({
         signal: abort.signal, dispose: () => { abort.abort(); release.resolve(undefined) },
         async *[Symbol.asyncIterator]() {
@@ -77,7 +76,6 @@ it.each(['accepted', 'refused', 'disconnected', 'pending'] as const)('initialize
     apply(ctx as never)
     await done.promise
     expect(initializeDefaultModel).toHaveBeenCalledExactlyOnceWith()
-    expect(getNotifications).not.toHaveBeenCalled()
     expect(observed).toEqual([
       { status: 'credential-stored', failed: false },
       { status: 'credential-stored', failed: false },

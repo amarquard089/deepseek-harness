@@ -51,5 +51,4 @@
               - id: deepseek-v4-pro
 
 - id: ptc-runtime
-  config:
-    executionMode: per-call
+  config: {}

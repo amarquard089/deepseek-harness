@@ -4,7 +4,7 @@ import type { AccountView } from '@deepseek-ai/dsh-deepseek-account/types'
 import { WINDOWS_TITLEBAR_HEIGHT } from '../src/windows-layout.ts'
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import type { IpcMainInvokeEvent } from 'electron'
-import { join } from 'node:path'
+import { join, win32 } from 'node:path'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import type { MenuItemConstructorOptions, MessageBoxOptions } from 'electron'
@@ -1813,6 +1813,14 @@ describe('desktop main startup', () => {
     expect(harness.openExternal).not.toHaveBeenCalled()
   })
 
+  it('unloads a page that asks to confirm leaving, so quitting is never blocked without a dialog', async () => {
+    await import('../src/main.ts')
+    await harness.preparing.promise
+    const confirming = { preventDefault: vi.fn() }
+    harness.windows[0]!.webContents.emit('will-prevent-unload', confirming)
+    expect(confirming.preventDefault).toHaveBeenCalledOnce()
+  })
+
   async function readyForUpdate() {
     await import('../src/main.ts')
     await harness.preparing.promise
@@ -3434,6 +3442,8 @@ describe('desktop main startup', () => {
     })
     expect(harness.hosts[0]!.options.environment).not.toBe(process.env)
     expect(harness.hosts[0]!.options.environment?.DSH_CLIENT_VERSION).toBe('1.2.3')
+    // The harness runs as the installed Windows application, whose installer replaces the executable's directory.
+    expect(harness.hosts[0]!.options.environment?.DSH_DESKTOP_INSTALLATION_DIRECTORY).toBe(win32.dirname(process.execPath))
     expect(harness.hosts[0]!.options.environment?.DSH_TEST_LOGIN_SHELL).toBe('login')
     expect(console.warn).toHaveBeenCalledWith('desktop login shell: /account/shell failed (timeout)')
     expect(harness.analytics).toHaveBeenCalledExactlyOnceWith({ eventName: 'desktop_app_launch', timestamp: Date.now(), attributes: {} })

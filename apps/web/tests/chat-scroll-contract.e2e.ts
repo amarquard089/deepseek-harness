@@ -25,7 +25,7 @@ import {
   webSnapshotMode,
   type WebScaffold,
 } from './scaffold.ts'
-import { expandOwningTurnProcess, isOlderSessionEventsRequest, newEnglishPage, openSettings, saveFailureShot } from './support.ts'
+import { expandOwningTurnProcess, isOlderSessionEventsRequest, newEnglishPage, openSettings, saveFailureShot, settleComposerHeight } from './support.ts'
 
 const MODE = webSnapshotMode()
 const HISTORY_SESSION_ID = 'chat-scroll-history-e2e'
@@ -326,7 +326,7 @@ async function openSeed(page: Page, fixture: ChatScrollFixture, tailMarker?: str
   // Search collapsed into a header action; expand it before filling.
   const searchButton = page.getByRole('button', { name: 'Search sessions' })
   if (await searchButton.getAttribute('aria-expanded') !== 'true') await searchButton.click()
-  const search = page.getByRole('textbox', { name: 'Search session names', exact: true })
+  const search = page.getByRole('textbox', { name: 'Search sessions', exact: true })
   // Cold summaries initially show the temporary workspace basename, so the
   // persisted first-prompt marker is the stable user-facing identity. The
   // query itself triggers lazy content-index reconciliation; no transient
@@ -755,6 +755,7 @@ describe('web e2e: long Chat scroll contract', () => {
         await nextPaint(page)
         await page.locator('[data-composer-input][contenteditable="true"]').last().fill(input)
         await nextPaint(page)
+        await settleComposerHeight(page)
         if (scenario.name === 'visible-steps') {
           const offset = 20
           await thoughts.last().getByRole('button').first().evaluate((button, offset) => {
@@ -809,11 +810,16 @@ describe('web e2e: long Chat scroll contract', () => {
             yield chunk
           }
         })
-        const resolved = await world.scaffold.ctx.sessionController.resolveAgent(brandString<SessionId>(`visible-fold-${scenario.name}`))
+        const sessionId = brandString<SessionId>(`visible-fold-${scenario.name}`)
+        const resolved = await world.scaffold.ctx.sessionController.resolveAgent(sessionId)
         if ('error' in resolved) throw resolved.error
-        // Maintenance keeps the accepted message in the inbox, so its echo folds the earlier work before the Turn starts.
+        // Pausing in agent/pre-step holds the claimed message in inbox.admitting so the fold settles before step/start.
         const promptGate = Promise.withResolvers<undefined>()
-        const maintenance = resolved.agent.runMaintenance(() => promptGate.promise)
+        const disposePreStep = world.scaffold.ctx.on('agent/pre-step', async ({ agent }, next) => {
+          if (agent.id === sessionId) await promptGate.promise
+          return await next()
+        })
+        const maintenance = promptGate.promise.finally(disposePreStep)
         const trace = page.evaluate(({ marker, race }) => new Promise<FoldMotionSample[]>((resolveTrace) => {
           const host = document.querySelector<HTMLElement>('[data-conversation-scroll]')!
           const column = host.querySelector<HTMLElement>('[data-chat-flow]:has(> [data-slot="conversation.chat.flow"])')!
@@ -861,7 +867,7 @@ describe('web e2e: long Chat scroll contract', () => {
               }
               if (raceApplied) host.setAttribute('data-fold-race-applied', '')
             }
-            const message = [...column.querySelectorAll<HTMLElement>('[data-submission-echo], [data-chat-flow-kind="user"]')]
+            const message = [...column.querySelectorAll<HTMLElement>('[data-submission-echo], [data-pending-steering], [data-inbox-admitting], [data-chat-flow-kind="user"]')]
               .find(element => element.textContent?.includes(marker))
             const step = stepPosition()
             samples.push({ t: performance.now(), ordinaryGrowth, top: host.scrollTop, bodyY: body.getBoundingClientRect().top,
@@ -1012,6 +1018,11 @@ describe('web e2e: long Chat scroll contract', () => {
           const movingSamples = samples.filter((sample, index) => index > 0
             && Math.abs(sample.bodyY - samples[index - 1]!.bodyY) > 0.25)
           expect.soft(movingSamples.length).toBeGreaterThan(1)
+          if (scenario.name === 'large-input') {
+            // The tail must already use the cleared draft's height when the rows start moving.
+            const drift = movingSamples.map(sample => Math.abs(sample.composerTop - last.composerTop))
+            expect.soft(Math.max(...drift)).toBeLessThanOrEqual(GEOMETRY_TOLERANCE)
+          }
           expect.soft(firstFoldIdle).toBeGreaterThan(0)
         }
         if (scenario.name === 'visible-steps') {
@@ -1185,7 +1196,7 @@ describe('web e2e: long Chat scroll contract', () => {
       }
       const sampleReturn = async (marker: string): Promise<ReturnFrame[]> => {
         await openSeed(page, fixtureB, fixtureB.markers.assistant(fixtureB.turns))
-        await page.getByRole('textbox', { name: 'Search session names', exact: true }).fill(fixtureA.markers.user(1))
+        await page.getByRole('textbox', { name: 'Search sessions', exact: true }).fill(fixtureA.markers.user(1))
         const result = page.getByRole('tree', { name: 'Search results' }).getByRole('treeitem')
         await expect.poll(() => result.count()).toBe(1)
         // Start before the click; the first visible A frame is part of the assertion, not a setup wait.
@@ -1707,6 +1718,7 @@ describe('web e2e: long Chat scroll contract', () => {
       const railScroller = rail.locator('[class*="scroller"]')
       await expect.poll(() => railScroller.evaluate(el => el.scrollHeight > el.clientHeight)).toBe(true)
       await expect.poll(() => rail.locator('[class*="fadeTop"]').count(), { timeout: 15_000 }).toBe(1)
+      await settleComposerHeight(world.page)
       const bodyBeforeRailScroll = await scrollGeometry(world.page)
       await railScroller.hover()
       await world.page.mouse.wheel(0, -HISTORY_FIXTURE.turns * 10)
@@ -1894,6 +1906,66 @@ describe('web e2e: long Chat scroll contract', () => {
     })
   }, 180_000)
 
+  it.skipIf(MODE === 'record')('stays at the tail when the window changes width after a tall draft', async () => {
+    const fixture = await createChatScrollFixture({ markerPrefix: 'TAIL_WIDTH', title: 'CHAT_TAIL_WIDTH', turns: 24 })
+    await withScrollWorld({
+      failureShot: 'web-e2e-chat-tail-width',
+      seeds: [{ fixture, id: 'chat-tail-width-e2e' }],
+    }, async (world) => {
+      const { page } = world
+      /** Wait until the scrollport has kept its position and size for ten frames, so its scroll events are delivered. */
+      const settled = () => page.locator('[data-conversation-scroll]').evaluate(async (element) => {
+        let last = ''
+        for (let still = 0; still < 10; still++) {
+          await new Promise<void>(resolve => requestAnimationFrame(() => { resolve() }))
+          const now = [element.scrollTop, element.scrollHeight, element.clientWidth, element.clientHeight].join()
+          if (now !== last) still = 0
+          last = now
+        }
+      })
+      const setWidth = async (width: number): Promise<void> => {
+        await page.setViewportSize({ width, height: 1000 })
+        await settled()
+      }
+      await page.setViewportSize({ width: 1680, height: 1000 })
+      await openSeed(page, fixture, fixture.markers.assistant(fixture.turns))
+      await expectBottom(page)
+      const input = page.locator('[data-composer-input][contenteditable="true"]').last()
+      const height = () => page.locator('[data-composer-seat]').evaluate(element => element.getBoundingClientRect().height)
+      await settleComposerHeight(page)
+      const resting = await height()
+      // The tall draft gives the browser an offset to restore: without one, width changes never leave the tail.
+      await input.click()
+      for (let line = 0; line < 24; line++) {
+        await page.keyboard.type(`line ${line}`)
+        await page.keyboard.press('Shift+Enter')
+      }
+      const draft = page.locator('[data-input-scroll]').last()
+      await expect.poll(() => draft.evaluate(el =>
+        el.clientHeight === Number.parseFloat(getComputedStyle(el).maxHeight) && el.scrollHeight > el.clientHeight,
+      )).toBe(true)
+      expect(await height()).toBeGreaterThan(resting)
+      await page.keyboard.press('ControlOrMeta+A')
+      await page.keyboard.press('Backspace')
+      await expect.poll(height).toBe(resting)
+      await expectBottom(page)
+      await settled()
+      for (const width of [800, 600, 1680]) {
+        await setWidth(width)
+        await expectBottom(page)
+      }
+      // Input that grows the composer reveals whether Chat still follows.
+      await setWidth(800)
+      await input.click()
+      for (let line = 0; line < 6; line++) await page.keyboard.press('Shift+Enter')
+      await expect.poll(height).toBeGreaterThan(resting)
+      await settleComposerHeight(page)
+      await expectBottom(page)
+      expect(await page.getByRole('button', { name: 'Back to bottom', exact: true }).count()).toBe(0)
+      assertClean(world)
+    })
+  })
+
   it.skipIf(MODE === 'record')('keeps composer resizing on the correct scroll owner across reopened Sessions', async () => {
     await withScrollWorld({
       failureShot: 'web-e2e-chat-scroll-restore-composer',
@@ -1963,6 +2035,7 @@ describe('web e2e: long Chat scroll contract', () => {
       ).join('\n')
       await composer.fill(longDraft)
       await nextPaint(world.page)
+      await settleComposerHeight(world.page)
       await expectBottom(world.page)
       await expectMarkerAboveComposer(
         world.page,
@@ -1971,13 +2044,16 @@ describe('web e2e: long Chat scroll contract', () => {
 
       await composer.fill('short draft')
       await nextPaint(world.page)
+      await settleComposerHeight(world.page)
       await wheelTranscript(world.page, -900)
       const resizeAnchor = await visibleFlowAnchor(world.page)
       await composer.fill(longDraft)
       await nextPaint(world.page)
+      await settleComposerHeight(world.page)
       await expectSameFlowTop(world.page, resizeAnchor)
       await composer.fill('short draft')
       await nextPaint(world.page)
+      await settleComposerHeight(world.page)
       await expectSameFlowTop(world.page, resizeAnchor)
 
       const beforeChain = await scrollGeometry(world.page)

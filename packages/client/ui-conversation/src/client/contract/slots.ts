@@ -1,6 +1,6 @@
 /** Target-neutral Conversation slot declarations and composed component props. */
 import type { ReactNode, RefObject } from 'react'
-import type { FileAttachmentRef, ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
+import type { FileAttachmentRef, ImageAttachmentRef } from '@deepseek-ai/dsh-attachment/types'
 import type { SessionSnapshot } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { FileUploadReceiptId } from '@deepseek-ai/dsh-client-file-upload/client'
 import type { FileDragActions, ImageLightboxLabels } from '@deepseek-ai/dsh-client-ui-primitives/client'
@@ -103,8 +103,9 @@ export interface ComposerAttachmentsOwnerProps {
 }
 
 /**
- * One image inside a message record: a durable admitted reference, or the
- * local preview of a submission echo whose admission is still in flight.
+ * One image inside a message record: a durable admitted reference, the local
+ * preview of a submission echo whose admission is still in flight, or an image
+ * on the web that a result names.
  */
 export type MessageImageSource =
   | {
@@ -123,6 +124,16 @@ export type MessageImageSource =
       readonly height?: number
     }
   }
+  | {
+    /** An image on the web. Only the `inline` layout draws it; the other layouts leave it out. */
+    readonly remote: {
+      /** http(s) address the browser loads without a Referer; the producer rejects every other scheme. */
+      readonly url: string
+      readonly name?: string
+      /** http(s) page the image was found on, which activating the image opens in place of the original. */
+      readonly href?: string
+    }
+  }
 
 /** Durable image loader with an optional synchronous cache read. */
 export type MessageImageLoader = ((attachment: ImageAttachmentRef) => Promise<string>) & {
@@ -131,7 +142,7 @@ export type MessageImageLoader = ((attachment: ImageAttachmentRef) => Promise<st
 
 /** Message image group handed to the optional attachment presentation plugin. */
 export interface MessageImagesOwnerProps {
-  /** Durable references or submission-echo previews in source order. */
+  /** Durable references, submission-echo previews, or images on the web in source order. */
   images: readonly MessageImageSource[]
   /** Gateway-authorized image URL loader for the durable arm. */
   loadImage: MessageImageLoader
@@ -141,6 +152,12 @@ export interface MessageImagesOwnerProps {
   compact?: boolean
   /** Fixed, uncropped thumbnail for an attachment list row. */
   thumbnail?: boolean
+  /**
+   * Text-height thumbnails for the end of a one-line row, each magnified on hover; the first three distinct images,
+   * then a count. A container of at most 460px keeps the first only, and an image on the web that fails to load is
+   * left out.
+   */
+  inline?: boolean
 }
 
 /** Message-image strings the owner resolves from its own locale namespace. */
@@ -345,6 +362,18 @@ declare module '@deepseek-ai/dsh-client-ui-slots/client' {
      * the document body because the docked composer contains them.
      */
     'conversation.input.overlay': { kind: 'list'; scope: 'session' }
+    /**
+     * Decorative draft reference icon keyed by source name. The entry receives the source's
+     * `reference` ID, the icon `size` in CSS pixels and the placement `className`.
+     * Invalid references skip the slot. For invalid references or unmatched sources, the chip
+     * shows the standard icon for its appearance or `@` when it has no appearance.
+     */
+    'conversation.input.reference.icon': {
+      kind: 'keyed'
+      scope: 'session'
+      inline: true
+      owner: ConversationInputReferenceIconOwnerProps
+    }
     /**
      * Ambient entries below the composer card; fixed overlays must portal to the document body
      * because the docked composer contains them.
@@ -691,8 +720,8 @@ export interface ComposerBarInjected {
     /** Readable sequence while the fixed Stop command is registered. */
     stopShortcut: ObservableSnapshot<readonly string[]>
     /**
-     * Live busy-state submission preference: the delivery mode plain Enter
-     * and the primary Send button use while the addressed agent is busy.
+     * Delivery mode for the Send button and for plain Enter in the collapsed
+     * composer while the addressed agent is busy.
      */
     busyEnter: ObservableSnapshot<BusyEnterBehavior>
     /** Live per-draft upload states for drafts that upload when added. */
@@ -701,6 +730,16 @@ export interface ComposerBarInjected {
     lexicon: ObservableSnapshot<ReadonlyMap<'/' | '@', readonly string[]>>
     menuLauncher: ObservableSnapshot<string | null>
   }
+}
+
+/** Inputs from the draft reference chip to its source's icon renderer. */
+export interface ConversationInputReferenceIconOwnerProps {
+  /** Reference ID scoped to the source. */
+  readonly reference: string
+  /** Icon width and height in CSS pixels. */
+  readonly size: number
+  /** Class for positioning the icon within the chip. */
+  readonly className: string | undefined
 }
 
 /** Owner share of the named plan, permission, and model controls. */
@@ -731,6 +770,7 @@ const baseComposerChildren = {
 /** Child slots owned by the built-in input bar. */
 export const inputBarChildren = {
   ...baseComposerChildren,
+  'conversation.input.reference.icon': { kind: 'keyed', scope: 'session', inline: true },
   'conversation.input.placeholder': { kind: 'chain', scope: 'session', inline: true },
 } as const satisfies ChildrenDecl
 
